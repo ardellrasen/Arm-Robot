@@ -33,8 +33,9 @@ dalam satu giliran.
 | --- | --- | --- |
 | [000](000-baseline/spec.md) | Baseline: sistem M1–M6 yang sudah ada | implemented (retroaktif, perlu direview) |
 | [001](001-repo-structure/spec.md) | Struktur repo: `esp32/` + `digital-twin/`, Arduino CLI | implemented |
+| [002](002-servo-mg996r/spec.md) | Servo base dan lengan MG996R | implemented |
 
 Peta modul (urutan pengerjaan): [CAPABILITY-MAP.md](CAPABILITY-MAP.md), status approved.
 
-Spec baru diberi nomor berikutnya: `specs/002-<nama-pendek>/`. Templatenya ada di
+Spec baru diberi nomor berikutnya: `specs/003-<nama-pendek>/`. Templatenya ada di
 [_template/](_template/).

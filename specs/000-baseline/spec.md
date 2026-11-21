@@ -19,26 +19,67 @@ tanpa hardware (mode simulasi) dengan perilaku yang sama seperti robot asli.
 
 ## 2. Hardware (tetap, jangan diganti tanpa persetujuan)
 Robot ini **hanya punya 3 servo total**: 2 sendi gerak + 1 gripper. Jangan menambah sendi.
+Diperbarui oleh [spec 002](../002-servo-mg996r/spec.md): base dan lengan MG996R.
 
 | Komponen | Detail |
 | --- | --- |
-| Kontroler | ESP32 DevKit (Arduino core), terhubung ke laptop via USB |
-| Servo base | 1× MG90S, putaran horizontal (yaw), GPIO 13 |
-| Servo lengan | 1× MG90S, angkat/turun lengan (pitch) di atas base, GPIO 14 |
+| Kontroler | ESP32 DevKit V1 (WROOM-32, Arduino core), daya dan serial lewat USB laptop |
+| Servo base | 1× MG996R (180°), putaran horizontal (yaw), GPIO 13 |
+| Servo lengan | 1× MG996R (180°), angkat/turun lengan (pitch) di atas base, GPIO 14 |
 | Servo gripper | 1× SG90, buka/tutup capit di ujung lengan, GPIO 27 |
-| Daya servo | PSU 5V ≥ 2A terpisah, kapasitor 1000 µF, GND disatukan dengan ESP32 |
+| Daya servo | Adaptor 12 V 5 A → saklar → buck XL4016 (8 A) diatur **5,5 V**. GND disatukan dengan ESP32 |
 | Kamera | Webcam USB 720p 30 fps, posisi tetap menghadap area interaksi |
 | Komputer | Laptop Windows/Linux/macOS |
 
-(Base dan lengan akan diganti MG996R lewat spec 002 `servo-mg996r`.)
+Spesifikasi MG996R (toko): 55 g; 40,7 × 19,7 × 42,9 mm; stall torque 9,4 kgf·cm (4,8 V) /
+11 kgf·cm (6 V); 0,17 s/60° (4,8 V) / 0,14 s/60° (6 V); tegangan kerja 5–7,2 V; arus jalan
+500–900 mA, stall 2,5 A (6 V); dead band 5 µs. Perkiraan arus ketiga servo: normal 1–2 A, puncak
+terburuk ≈ 5,7 A.
 
-Geometri (placeholder, akan diukur, diatur lewat config dan tidak di-hardcode):
-- `L` panjang lengan dari sumbu servo lengan ke titik tengah gripper: 10.0 cm
-- `H0` tinggi sumbu servo lengan dari meja: 6.0 cm
+Geometri (**perkiraan** untuk MG996R, diatur lewat config dan tidak di-hardcode; ganti dengan hasil
+ukur setelah badan robot dibuat):
+- `L` panjang lengan dari sumbu servo lengan ke titik tengah gripper: 15.0 cm
+- `H0` tinggi sumbu servo lengan dari meja: 10.0 cm
 
 Konsekuensi desain 2 sendi: panjang lengan tetap, jadi ujung gripper bergerak di permukaan
 "kubah" berjari-jari `L`. Tidak ada gerak maju–mundur terpisah, dan tidak perlu estimasi jarak
 tangan ke kamera.
+
+### 2.1 Wiring (konfigurasi A+)
+Skematik: [esp32/wiring.svg](../../esp32/wiring.svg). Mengikuti rangkaian anti-jitter Maker 101
+(Instructables "One and Multiple Servo Motor Control With ESP32"), dengan ESP32 diberi daya dari USB.
+- ESP32 **hanya** diberi daya dari USB laptop. Tidak ada sambungan 12 V atau +5,5 V ke VIN/5V ESP32.
+- Sinyal 3,3 V dari GPIO langsung ke servo lewat resistor seri 330 Ω, **tanpa level shifter**.
+  74AHCT125 hanya cadangan kalau servo tetap bergetar padahal daya sudah benar.
+- Kapasitor 1000 µF di output XL4016, 470 µF di dekat konektor tiap servo (kaki + ke +5,5 V).
+- Breadboard hanya untuk ESP32, resistor, dan sinyal. Arus servo lewat terminal blok dan kabel
+  18–20 AWG langsung dari XL4016 (rel breadboard hanya kuat sekitar 1–2 A).
+- Output XL4016 diatur dan diukur dengan multimeter **sebelum** servo dipasang.
+
+### 2.2 Daftar komponen (BOM)
+| # | Komponen | Spesifikasi | Jumlah | Catatan |
+| --- | --- | --- | --- | --- |
+| 1 | ESP32 DevKit V1 | ESP32-WROOM-32 | 1 | Daya dari USB saja |
+| 2 | Kabel USB data | Sesuai port DevKit (micro-USB / USB-C) | 1 | Bukan kabel khusus charging |
+| 3 | Servo MG996R | Versi 180° | 2 | Base (GPIO 13) dan lengan (GPIO 14) |
+| 4 | Servo SG90 | 180° | 1 | Gripper (GPIO 27) |
+| 5 | Adaptor PSU | 12 V DC, 5 A (60 W), jack 5,5 × 2,1 mm | 1 | |
+| 6 | Jack DC female | 5,5 × 2,1 mm, terminal sekrup | 1 | Input adaptor |
+| 7 | Saklar daya | ≥ 5 A, di jalur +12 V sebelum XL4016 | 1 | Mematikan servo tanpa mencabut adaptor |
+| 8 | Buck converter | XL4016, 8 A, dengan heatsink | 1 | Output 5,5 V. Bukan XL6009 (boost) |
+| 9 | Kapasitor elektrolit | 1000 µF, ≥ 16 V | 1 | Di output XL4016 |
+| 10 | Kapasitor elektrolit | 470 µF, ≥ 16 V | 3 | Satu di dekat konektor tiap servo |
+| 11 | Resistor | 330 Ω, ¼ W | 3 | Seri di tiap kabel sinyal |
+| 12 | Terminal blok sekrup | 2 pin, 5 mm (atau konektor tuas) | 3–4 | Rel daya servo +5,5 V dan GND |
+| 13 | Header pin male | 3 pin, 2,54 mm | 3 | Colokan servo |
+| 14 | Kabel daya | 18–20 AWG, merah dan hitam | ± 1 m | Jalur 5,5 V dan GND servo |
+| 15 | Kabel jumper | 22–26 AWG | secukupnya | Sinyal dan GND ESP32 |
+| 16 | Breadboard | 830 titik | 1 | Hanya untuk ESP32, resistor, dan sinyal |
+| — | 74AHCT125N (DIP-14) | Level shifter | 0 (cadangan) | Hanya kalau servo bergetar walaupun daya sudah benar |
+| Alat | Multimeter | — | 1 | Mengatur dan mengukur tegangan XL4016 |
+
+Tidak dipakai: sekring (keputusan pemilik proyek), serta kapasitor 100 µF, dioda SB560, dan
+regulator 7805 dari video (untuk daya ESP32 lewat VIN, padahal ESP32 diberi daya dari USB).
 
 ## 3. Perilaku
 ### 3.1 Input → sudut
@@ -67,6 +108,9 @@ esp32/ArmRobot`). `sketch.yaml` mengunci FQBN `esp32:esp32:esp32`, core esp32 3.
 ESP32Servo 3.2.1. Port upload diberikan saat upload (`-p COMx`).
 Loop 50 Hz, tiap tick maksimal `MAX_STEP` (3°). Ke home pakai 1°/tick. Clamp `MIN_DEG/MAX_DEG`.
 Watchdog: 1 s tanpa `A` → tahan posisi, 10 s → pulang pelan ke home. Parsing tanpa blocking.
+Lebar pulsa per servo `SERVO_MIN_US`/`SERVO_MAX_US` {base, lengan, gripper} = {500, 500, 500} /
+{2500, 2500, 2400} µs untuk 0–180° (MG996R / SG90; default, dikalibrasi di hardware). Disalin di
+`FirmwareParams` dan dijaga oleh tes sinkron konstanta.
 
 ### 3.5 Mode
 - **Simulasi:** `MockLink` + `VirtualESP32` (tiruan firmware di Python, perilakunya identik).
@@ -77,6 +121,9 @@ Watchdog: 1 s tanpa `A` → tahan posisi, 10 s → pulang pelan ke home. Parsing
 - Utama: web lokal (`http://localhost:8765`, hanya 127.0.0.1, dibuka sebagai jendela app
   Edge/Chrome). Isinya model 3D prosedural (Three.js, offline), kamera + overlay tangan, tabel
   sendi, grafik 10 detik, log, status, dan tombol E-STOP. Desain: `digital-twin/app/web/DESIGN.md`.
+- Model 3D: servo base dan lengan MG996R, gripper SG90. Ukuran servo dan tata letak bagian statis
+  (pelat, tiang, turret, bracket, servo lengan, poros) dihitung dari `L`/`H0` oleh modul murni
+  `app/web/js/robot_dims.js`, yang menolak `H0` terlalu kecil untuk MG996R (minimal ≈ 8,3 cm).
 - Cadangan: jendela OpenCV (`--ui opencv`).
 - Keyboard: Space E-STOP, V sudut pandang, C kalibrasi, F layar penuh, U cabut kabel (sim), Q keluar.
 
@@ -96,7 +143,10 @@ ke `config.yaml` tanpa menghapus komentar).
 - Python: pytest di `digital-twin/tests/`. Logika pure dites langsung. Firmware dites lewat
   `VirtualESP32`, tes sinkron konstanta dengan `ArmRobot.ino`, dan tes kompilasi Arduino CLI
   (di-skip kalau `arduino-cli` tidak terpasang).
-- JavaScript UI: **belum ada tes otomatis** (lihat §7).
+- JavaScript UI: logika murni dites dengan `node --test` di `digital-twin/tests/js/` (saat ini
+  `robot_dims.js`), dijalankan juga oleh pytest (`tests/test_js.py`, di-skip kalau Node tidak ada).
+  `digital-twin/package.json` hanya penanda modul ES, tanpa dependensi npm. Sisa logika UI belum
+  dites (lihat §7).
 - Hardware: checklist manual di README.
 
 ## 6. Batasan
@@ -106,11 +156,12 @@ ke `config.yaml` tanpa menghapus komentar).
 - Jangan pernah: menambah sendi/servo, IK multi-link, estimasi kedalaman, memuat CDN di UI.
 
 ## 7. Celah yang diketahui (kandidat spec berikutnya)
-- Logika JS UI (`hud.js`, `twin.js`, `main.js`) belum dites otomatis. Rencananya: pisahkan logika
-  murni dan tes dengan `node --test` (keputusan 2026-11-14: tanpa dependensi baru).
-- Firmware belum dites di hardware.
+- Logika JS UI (`hud.js`, `main.js`, sisa `twin.js`) belum dites otomatis. Polanya sudah ada:
+  pisahkan logika murni lalu tes dengan `node --test` (seperti `robot_dims.js`).
+- Firmware dan wiring A+ belum dites di hardware (checklist di README).
 - M7 record & playback belum dikerjakan (opsional).
-- Ukuran final `L`/`H0`, bentuk gripper, dan rentang sudut aman secara mekanik belum diputuskan.
+- `L`/`H0` masih perkiraan untuk MG996R (15 / 10 cm). Ukuran final, bentuk gripper, dan rentang
+  sudut aman secara mekanik belum diputuskan.
 
 ## Catatan diskusi
 - 2026-11-14: SDD diadopsi. Spec disimpan di `specs/NNN-nama/`, enforcement lewat CLAUDE.md

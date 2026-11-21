@@ -38,7 +38,7 @@ def get(hub, path):
 
 def test_config_and_index(hub):
     cfg = json.loads(get(hub, "/api/config").read())
-    assert cfg["geometry"]["L"] == 10.0 and cfg["mode"] == "SIMULASI"
+    assert cfg["geometry"]["L"] == Config().geometry.L and cfg["mode"] == "SIMULASI"
     html = get(hub, "/").read().decode()
     assert "Digital Twin" in html and "importmap" in html
     assert get(hub, "/vendor/three/build/three.module.min.js").status == 200

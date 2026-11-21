@@ -1,0 +1,6 @@
+{
+  "name": "arm-robot-digital-twin",
+  "private": true,
+  "description": "Penanda modul ES untuk node --test (tanpa dependensi npm).",
+  "type": "module"
+}

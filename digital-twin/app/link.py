@@ -31,6 +31,10 @@ class FirmwareParams:
     grip_close: int = 80
     max_step: int = 3                   # derajat per tick
     home_step: int = 1                  # derajat per tick saat pulang ke home
+    # lebar pulsa per servo (base, lengan MG996R, gripper SG90). Tidak disimulasikan (hanya derajat),
+    # tetapi dijaga sinkron dengan firmware oleh test_firmware_constants_match_python.
+    servo_min_us: tuple = (500, 500, 500)
+    servo_max_us: tuple = (2500, 2500, 2400)
     hold_timeout_ms: int = 1000
     home_timeout_ms: int = 10000
 

@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { SERVO, layout } from "./robot_dims.js";
 
 const D2R = Math.PI / 180;
 // Warna LED status di base (seperti lampu status robot industri). Siaga = putih netral.
@@ -35,7 +36,7 @@ function cyl(rTop, rBot, h, mat, seg = 48) {
   return m;
 }
 
-/** Tekstur label kecil di bodi servo (mis. "MG90S"). */
+/** Tekstur label kecil di bodi servo (mis. "MG996R"). */
 function labelTexture(text, bg, fg) {
   const c = document.createElement("canvas");
   c.width = 256; c.height = 96;
@@ -204,75 +205,80 @@ export class DigitalTwin {
     const root = new THREE.Group();
     this.scene.add(root);
 
+    // Ukuran & posisi bagian statis dari robot_dims.js (dites dengan node --test)
+    const lay = layout(L, H0, this.pitchRange[0]);
+    const S = SERVO.MG996R;
+
     // ---- pedestal (diam) ----
-    const plate = cyl(4.4, 4.7, 0.8, mat.dark, 72);
-    plate.position.y = 0.4;
+    const plateR = lay.plateRadius;
+    const plate = cyl(plateR, plateR + 0.3, lay.plateHeight, mat.dark, 72);
+    plate.position.y = lay.plateHeight / 2;
     root.add(plate);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(4.42, 0.12, 12, 120), this.accentMat);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(plateR + 0.02, 0.12, 12, 120), this.accentMat);
     ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.82;
+    ring.position.y = lay.plateHeight + 0.02;
     root.add(ring);
     for (let i = 0; i < 6; i++) {                     // baut
       const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
       const b = cyl(0.28, 0.28, 0.16, mat.steel, 16);
-      b.position.set(Math.cos(a) * 3.75, 0.88, Math.sin(a) * 3.75);
+      const rb = (lay.columnRadius + plateR) / 2 + 0.3;
+      b.position.set(Math.cos(a) * rb, lay.plateHeight + 0.08, Math.sin(a) * rb);
       root.add(b);
     }
-    const columnH = Math.max(1.6, Math.min(3.0, H0 - 3.2));
-    const column = cyl(2.25, 2.6, columnH, mat.alu, 64);
-    column.position.y = 0.8 + columnH / 2;
+    // tiang berisi servo base MG996R (tegak, poros ke atas)
+    const columnH = lay.columnHeight;
+    const column = cyl(lay.columnRadius - 0.1, lay.columnRadius + 0.1, columnH, mat.alu, 64);
+    column.position.y = lay.plateHeight + columnH / 2;
     root.add(column);
-    const colBand = cyl(2.36, 2.36, 0.18, trim, 64);
-    colBand.position.y = 0.8 + columnH * 0.62;
+    const colBand = cyl(lay.columnRadius + 0.06, lay.columnRadius + 0.06, 0.18, trim, 64);
+    colBand.position.y = lay.plateHeight + columnH * 0.62;
     root.add(colBand);
-    // jendela servo base (MG90S terlihat dari depan)
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.4, columnH * 0.5),
-      new THREE.MeshStandardMaterial({ map: labelTexture("MG90S", "#1d58b8", "#d8e6ff"), roughness: 0.5 }));
-    win.position.set(-2.56, 0.8 + columnH * 0.36, 0);
+    // jendela servo base (MG996R terlihat dari belakang)
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, columnH * 0.42),
+      new THREE.MeshStandardMaterial({ map: labelTexture("MG996R", "#1d58b8", "#d8e6ff"), roughness: 0.5 }));
+    win.position.set(-(lay.columnRadius + 0.02), lay.plateHeight + columnH * 0.4, 0);
     win.rotation.y = -Math.PI / 2;
-    win.rotation.x = 0;
     root.add(win);
-    const turretY = 0.8 + columnH;
+    const turretY = lay.columnTop;
 
     // ---- grup YAW (berputar) ----
     const yawG = new THREE.Group();
     root.add(yawG);
     this.yawG = yawG;
-    const turret = cyl(2.5, 2.5, 0.6, mat.dark, 72);
-    turret.position.y = turretY + 0.3;
+    const turret = cyl(lay.columnRadius, lay.columnRadius, lay.turretHeight, mat.dark, 72);
+    turret.position.y = turretY + lay.turretHeight / 2;
     yawG.add(turret);
-    const tRing = new THREE.Mesh(new THREE.TorusGeometry(2.52, 0.05, 10, 100), trim);
+    const tRing = new THREE.Mesh(new THREE.TorusGeometry(lay.columnRadius + 0.02, 0.05, 10, 100), trim);
     tRing.rotation.x = Math.PI / 2;
-    tRing.position.y = turretY + 0.6;
+    tRing.position.y = lay.turretTop;
     yawG.add(tRing);
     const pointer = rbox(0.9, 0.12, 0.3, 0.05, mat.horn);   // penanda arah depan
-    pointer.position.set(2.2, turretY + 0.64, 0);
+    pointer.position.set(lay.columnRadius - 0.3, lay.turretTop + 0.04, 0);
     yawG.add(pointer);
 
     // bracket U di kiri-kanan sumbu bahu
-    const brTop = H0 + 1.0, brBot = turretY + 0.6;
-    const brH = brTop - brBot;
-    for (const z of [-1.62, 1.62]) {
-      const br = rbox(2.4, brH, 0.34, 0.12, mat.alu);
-      br.position.set(0, brBot + brH / 2, z);
+    for (const z of [-lay.bracketZ, lay.bracketZ]) {
+      const br = rbox(lay.bracketLength, lay.bracketHeight, lay.bracketThickness, 0.12, mat.alu);
+      br.position.set(0, lay.turretTop + lay.bracketHeight / 2, z);
       yawG.add(br);
     }
-    // servo lengan (MG90S) di antara bracket
-    const sServo = rbox(2.3, 2.2, 1.24, 0.1, mat.servo);
-    sServo.position.set(-0.9, H0 - 0.9, 0);
+    // servo lengan MG996R menyamping di antara bracket (poros output = sumbu bahu)
+    const sServo = rbox(S.length, S.width, S.height, 0.1, mat.servo);
+    sServo.position.set(lay.armServoCx, H0, 0);
     yawG.add(sServo);
-    const sLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 0.55),
-      new THREE.MeshBasicMaterial({ map: labelTexture("MG90S", "#1d58b8", "#d8e6ff") }));
-    sLabel.position.set(-0.9, H0 - 1.4, 0.63);
+    const sLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.0),
+      new THREE.MeshBasicMaterial({ map: labelTexture("MG996R", "#1d58b8", "#d8e6ff") }));
+    sLabel.position.set(lay.armServoCx - S.length / 2 - 0.01, H0, 0);
+    sLabel.rotation.y = -Math.PI / 2;
     yawG.add(sLabel);
     // poros bahu
-    const axle = cyl(0.42, 0.42, 4.0, mat.steel, 32);
+    const axle = cyl(0.42, 0.42, lay.axleLength, mat.steel, 32);
     axle.rotation.x = Math.PI / 2;
     axle.position.y = H0;
     yawG.add(axle);
-    for (const z of [-1.95, 1.95]) {
+    for (const z of [-1, 1]) {
       const cap = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.08, 12, 48), trim);
-      cap.position.set(0, H0, z);
+      cap.position.set(0, H0, z * (lay.bracketZ + lay.bracketThickness / 2 + 0.05));
       yawG.add(cap);
     }
 
@@ -284,13 +290,14 @@ export class DigitalTwin {
 
     const wristX = L - 2.7;                 // pangkal gripper
     const beamLen = wristX + 0.9;
-    for (const z of [-1.25, 1.25]) {
-      const plateA = rbox(beamLen, 1.5, 0.3, 0.14, mat.shell);
+    const plateZ = lay.armPlateZ;
+    for (const z of [-plateZ, plateZ]) {
+      const plateA = rbox(beamLen, lay.armPlateHeight, lay.armPlateThickness, 0.14, mat.shell);
       plateA.position.set(beamLen / 2 - 0.9, 0, z);
       pitchG.add(plateA);
       // lubang pengurang berat (dekor)
       for (let i = 1; i <= 2; i++) {
-        const h = cyl(0.34, 0.34, 0.32, mat.dark, 24);
+        const h = cyl(0.34, 0.34, lay.armPlateThickness + 0.02, mat.dark, 24);
         h.rotation.x = Math.PI / 2;
         h.position.set(wristX * (i / 3), -0.15, z);
         pitchG.add(h);
@@ -298,12 +305,16 @@ export class DigitalTwin {
     }
     const horn = cyl(0.95, 0.95, 0.16, mat.horn, 32);       // horn servo di bahu
     horn.rotation.x = Math.PI / 2;
-    horn.position.set(0, 0, 0.95);
+    horn.position.set(0, 0, S.height / 2 + 0.05);
     pitchG.add(horn);
-    const cross = cyl(0.22, 0.22, 2.8, mat.steel, 16);
+    const cross = cyl(0.22, 0.22, 2 * plateZ + 0.3, mat.steel, 16);
     cross.rotation.x = Math.PI / 2;
     cross.position.set(wristX * 0.55, 0.45, 0);
     pitchG.add(cross);
+    // pelat pergelangan yang menyatukan kedua pelat lengan sebelum gripper
+    const wrist = rbox(0.3, lay.armPlateHeight, 2 * plateZ + lay.armPlateThickness, 0.08, mat.shell);
+    wrist.position.set(wristX - 0.15, 0, 0);
+    pitchG.add(wrist);
 
     // ---- gripper (SG90 + 2 rahang) ----
     const gServo = rbox(2.0, 1.25, 2.0, 0.1, mat.servoSmall);

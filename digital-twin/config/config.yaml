@@ -17,8 +17,9 @@ camera:
   mirror: true
 
 geometry:
-  L: 10.0                 # cm, sumbu servo lengan -> titik tengah gripper
-  H0: 6.0                 # cm, tinggi sumbu servo lengan dari meja
+  # PERKIRAAN untuk MG996R (spec 002); ganti dengan hasil ukur robot asli
+  L: 15.0                 # cm, sumbu servo lengan -> titik tengah gripper
+  H0: 10.0                # cm, tinggi sumbu servo lengan dari meja
 
 tracking:
   min_detection_confidence: 0.7

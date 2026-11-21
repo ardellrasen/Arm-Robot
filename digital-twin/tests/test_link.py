@@ -109,6 +109,8 @@ def test_firmware_constants_match_python(sketch_dir):
     assert num("HOME_STEP") == p.home_step
     assert num("HOLD_TIMEOUT_MS") == p.hold_timeout_ms
     assert num("HOME_TIMEOUT_MS") == p.home_timeout_ms
+    assert arr("SERVO_MIN_US") == p.servo_min_us     # pulsa per servo {base, lengan, gripper}
+    assert arr("SERVO_MAX_US") == p.servo_max_us
 
 
 def test_state_machine():

@@ -54,7 +54,8 @@ visual, token warna/tipe, dan alasan desainnya dicatat di
 [digital-twin/app/web/DESIGN.md](digital-twin/app/web/DESIGN.md).
 
 - **Digital twin 3D.** Model robot dibuat prosedural dari `geometry.L` / `H0`: pedestal, servo
-  base & lengan MG90S, lengan, dan gripper SG90 dengan 2 rahang. Pose model mengikuti posisi servo
+  base & lengan MG996R, lengan, dan gripper SG90 dengan 2 rahang. Ukuran dan tata letaknya dihitung
+  oleh `app/web/js/robot_dims.js`. Pose model mengikuti posisi servo
   (hasil simulasi, atau perkiraan dari model firmware di mode asli). Selain itu ada kubah ruang kerja,
   sektor jangkauan di lantai, ghost target (garis putus-putus), jejak ujung gripper, dan label sudut
   tiap sendi. Sudut pandang: ISO, OPERATOR, ATAS, SAMPING (klik, atau tekan `V`). Kamera 3D bisa
@@ -87,9 +88,17 @@ tangan hilang sebentar, posisi ditahan) → kembali SIAGA setelah `ui.idle_timeo
 
 ## Firmware ESP32 (saat hardware siap)
 
-1. Rangkai sesuai [baseline spec §2](specs/000-baseline/spec.md): base GPIO 13, lengan GPIO 14,
-   gripper GPIO 27. Servo diberi daya dari PSU 5 V ≥ 2 A terpisah, pasang kapasitor 1000 µF, dan
-   **satukan GND dengan ESP32**.
+1. Rangkai sesuai skematik [esp32/wiring.svg](esp32/wiring.svg). Daftar komponen (BOM) dan aturan
+   wiring ada di [baseline spec §2](specs/000-baseline/spec.md). Ringkasnya:
+   - Base MG996R di GPIO 13, lengan MG996R di GPIO 14, gripper SG90 di GPIO 27, masing-masing lewat
+     resistor 330 Ω.
+   - Daya servo: adaptor 12 V 5 A → saklar → buck **XL4016** yang diatur ke **5,5 V** (ukur dengan
+     multimeter **sebelum** servo dipasang). Kapasitor 1000 µF di output XL4016, 470 µF di dekat
+     tiap servo.
+   - ESP32 **hanya** diberi daya dari USB laptop. Jangan sambungkan 12 V atau 5,5 V ke VIN/5V ESP32.
+     **Satukan GND** ESP32 dengan GND servo.
+   - Breadboard hanya untuk ESP32, resistor, dan sinyal. Arus servo lewat terminal blok dan kabel
+     18–20 AWG.
 2. Build dan upload dengan [Arduino CLI](https://arduino.github.io/arduino-cli/) dari root repo.
    Board (`esp32:esp32:esp32`), core esp32 3.3.12, dan library ESP32Servo 3.2.1 dikunci di
    `esp32/ArmRobot/sketch.yaml`, jadi tidak perlu memasang core atau library secara manual.
@@ -131,8 +140,18 @@ mengirim `S` dan `G`. Kalau kabel dicabut, aplikasi otomatis mencoba menyambung 
 
 ## Yang perlu dicek manual di hardware
 
+- [ ] Output XL4016 sudah diatur ke 5,5 V dengan multimeter **sebelum** servo dipasang
 - [ ] `A 90 90 0` / `A 120 60 1` / `H` / `P` dari console; servo bergerak halus, tanpa jitter
+      dengan sinyal 3,3 V (kalau bergetar: cek daya dan kapasitor dulu, baru pasang 74AHCT125)
+- [ ] Kalibrasi pulsa MG996R: pada sudut 20° dan 160°, posisi fisik base/lengan sesuai dan servo
+      tidak berdengung menekan ujung
+- [ ] Tegangan di konektor servo tidak turun di bawah ~4,6 V saat base dan lengan bergerak bersamaan
 - [ ] Tidak ada brown-out (ESP32 reboot) saat 3 servo bergerak bersamaan
+- [ ] XL4016 dan adaptor tidak terlalu panas setelah dipakai lama
+- [ ] Saat robot pertama dinyalakan, semua servo menuju home tanpa lonjakan yang membuat servo lemas
+- [ ] Kecepatan ujung gripper (~39 cm/s untuk `L` 15 cm) terasa aman. Kalau tidak, turunkan
+      `serial.speed_deg_per_tick`
+- [ ] Ukur `L` dan `H0` robot asli, lalu ganti nilai perkiraan di `config/config.yaml`
 - [ ] Arah base dan lengan benar (tangan ke kiri → base ke kiri, tangan naik → lengan naik). Kalau
       terbalik, ubah `sign`
 - [ ] Batas min/max aman secara mekanik (tidak menabrak)
@@ -152,14 +171,18 @@ di `.claude/skills/`. Untuk memasangnya ulang dari `skills-lock.json`, jalankan
 
 ```
 esp32/ArmRobot/       ArmRobot.ino (firmware), sketch.yaml (board + versi core/library)
+esp32/wiring.svg      skematik wiring (ESP32, 2× MG996R, SG90, XL4016)
 digital-twin/
   app/                main.py, controller.py, config.py, tracker.py, sources.py, filters.py,
                       mapping.py, kinematics.py, servo_map.py, link.py, state.py, web_server.py,
                       ui.py (OpenCV lama)
-  app/web/            index.html, css/, js/twin.js (model 3D), js/hud.js, js/main.js, vendor/three, fonts/
+  app/web/            index.html, css/, js/twin.js (model 3D), js/robot_dims.js (ukuran + tata
+                      letak model), js/hud.js, js/main.js, vendor/three, fonts/
   tools/              serial_console.py, calibrate_servo.py
   tests/              unit test (pytest): logika, firmware sim, SerialLink port palsu, server web,
                       kompilasi sketch ESP32 (di-skip kalau arduino-cli tidak ada), dokumen
+  tests/js/           tes Node (`node --test`) untuk logika JS murni, juga dijalankan oleh pytest
+  package.json        hanya penanda modul ES untuk Node, tanpa dependensi npm
   config/config.yaml
   requirements.txt
 specs/                dokumen spec per fitur (spec.md, plan.md, tasks.md) + template

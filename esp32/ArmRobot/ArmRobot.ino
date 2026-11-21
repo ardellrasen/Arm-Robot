@@ -36,8 +36,11 @@ static const int      HOME_STEP        = 1;      // derajat per tick saat pulang
 static const uint32_t HOLD_TIMEOUT_MS  = 1000;   // tanpa perintah A -> tahan posisi
 static const uint32_t HOME_TIMEOUT_MS  = 10000;  // tanpa perintah A -> pulang ke home
 
-static const int SERVO_MIN_US = 500;             // lebar pulsa MG90S / SG90
-static const int SERVO_MAX_US = 2400;
+// Lebar pulsa per servo {base, lengan, gripper} untuk 0°..180°.
+// Base & lengan MG996R: 500..2500 us (batas terlebar ESP32Servo). Gripper SG90: 500..2400 us.
+// Nilai default; dikalibrasi ulang di hardware. Ujung 0°/180° tidak pernah dikirim karena MIN/MAX_DEG.
+static const int SERVO_MIN_US[3] = {500, 500, 500};
+static const int SERVO_MAX_US[3] = {2500, 2500, 2400};
 // ----------------------------------------------------------------------------------
 
 enum WatchdogState { WD_ACTIVE, WD_HOLD, WD_HOME };
@@ -177,7 +180,7 @@ void setup() {
   for (int i = 0; i < 3; i++) {
     targetDeg[i] = currentDeg[i];
     servos[i].setPeriodHertz(50);
-    servos[i].attach(PINS[i], SERVO_MIN_US, SERVO_MAX_US);
+    servos[i].attach(PINS[i], SERVO_MIN_US[i], SERVO_MAX_US[i]);
     servos[i].write(currentDeg[i]);
   }
   lastACommandMs = millis();

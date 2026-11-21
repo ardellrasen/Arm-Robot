@@ -4,7 +4,7 @@ import re
 import pytest
 
 DOCS = ["README.md", "CLAUDE.md", "specs/README.md", "specs/000-baseline/spec.md"]
-STALE = ["PANDUAN", "firmware/", "platformio", "pio run"]
+STALE = ["PANDUAN", "firmware/", "platformio", "pio run", "MG90S"]   # MG90S: diganti MG996R (spec 002)
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 
@@ -26,3 +26,13 @@ def test_relative_links_exist(repo_root, doc):
         if not (path.parent / file_part).exists():
             dead.append(target)
     assert not dead, f"Tautan mati di {doc}: {dead}"
+
+
+@pytest.mark.parametrize("doc, link", [
+    ("README.md", "esp32/wiring.svg"),
+    ("specs/000-baseline/spec.md", "../../esp32/wiring.svg"),
+])
+def test_wiring_schematic_linked(repo_root, doc, link):
+    """Skematik wiring (spec 002) ada di esp32/ dan dirujuk dari README serta baseline."""
+    assert (repo_root / "esp32" / "wiring.svg").is_file()
+    assert f"({link})" in (repo_root / doc).read_text(encoding="utf-8")

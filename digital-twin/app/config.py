@@ -34,8 +34,8 @@ class CameraCfg:
 
 @dataclass
 class GeometryCfg:
-    L: float = 10.0
-    H0: float = 6.0
+    L: float = 15.0     # perkiraan MG996R, sama dengan config.yaml
+    H0: float = 10.0
 
 
 @dataclass

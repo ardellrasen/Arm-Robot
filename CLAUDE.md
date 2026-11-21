@@ -42,8 +42,11 @@ Aturan di bawah ini **mengalahkan** konvensi default skill tersebut kalau keduan
    (`specs/NNN-…/plan.md` dan `tasks.md`), **bukan** di `tasks/plan.md` / `tasks/todo.md`.
 5. **Setiap kode wajib ada tesnya (TDD).** Tulis tes yang gagal dulu, baru kodenya.
    - Python → pytest di `tests/`.
-   - JavaScript UI → pisahkan logika murni ke modul, lalu tes dengan `node --test` (Node sudah
-     terpasang, **tanpa paket npm baru**). Tampilan dicek di browser (1920×1080 dan 1366×768).
+   - JavaScript UI → pisahkan logika murni ke modul tanpa import `three` (contoh:
+     `app/web/js/robot_dims.js`), lalu tes dengan `node --test` di `tests/js/*.test.mjs` (Node sudah
+     terpasang, **tanpa paket npm baru**). `tests/test_js.py` menjalankannya dari pytest.
+     `digital-twin/package.json` hanya penanda modul ES; jangan tambah dependensi di sana.
+     Tampilan dicek di browser (1920×1080 dan 1366×768).
    - Firmware C++ → perubahan perilaku dicerminkan di `VirtualESP32` (`app/link.py`) dan dites
      dengan pytest. Konstanta dijaga oleh `test_firmware_constants_match_python`, dan sketch
      dikompilasi oleh `test_esp32_sketch_compiles` (Arduino CLI).
@@ -64,6 +67,7 @@ Perintah Python dijalankan dari folder `digital-twin/`. Python memakai venv 3.11
 py -3.11 -m venv .venv && .venv\Scripts\python -m pip install -r requirements.txt   # setup sekali
 .venv\Scripts\python -m pytest -q                                   # semua tes, harus lulus (~2–3 menit)
 .venv\Scripts\python -m pytest -q -k "not compiles"                 # tes cepat tanpa kompilasi ESP32
+node --test "tests/js/*.test.mjs"                                   # tes JS saja (pytest juga menjalankannya)
 .venv\Scripts\python -m app.main --mode sim --demo                  # simulasi, tangan virtual otomatis
 .venv\Scripts\python -m app.main --mode sim --mouse                 # simulasi, mouse = tangan
 .venv\Scripts\python -m app.main --mode sim                         # simulasi + webcam
@@ -106,6 +110,7 @@ link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnec
 - **`app/web/`** sepenuhnya offline. Three.js r160 dan font IBM Plex ada di `vendor/` dan `fonts/`,
   dimuat lewat importmap tanpa bundler. Jangan menambah CDN.
 - **`twin.js`** membangun model 3D secara prosedural dari `geometry.L` / `H0`, bukan dari file CAD.
+  Ukuran servo (MG996R/SG90) dan tata letak bagian statis diambil dari `robot_dims.js` (punya tes).
   Koordinat robot (x maju, y kiri, z atas) dipetakan ke three sebagai (x, z, −y).
 
 ## Keputusan yang menyimpang dari spesifikasi asli
@@ -147,7 +152,9 @@ link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnec
 
 - Detail status dan celah yang diketahui: `specs/000-baseline/spec.md` §4 dan §7.
 - M1–M6 sudah diimplementasikan dan dites di simulasi. **Belum pernah dites di hardware asli.**
-- Logika JS UI belum punya tes otomatis (utang tes; harus lewat spec sendiri sebelum dikerjakan).
+- Hardware: base dan lengan MG996R, gripper SG90, daya 12 V 5 A → XL4016 5,5 V. Skematik di
+  `esp32/wiring.svg`, BOM di baseline §2. `L`/`H0` di config masih perkiraan (15 / 10 cm).
+- Logika JS UI selain `robot_dims.js` belum punya tes otomatis (utang tes; harus lewat spec sendiri).
 - Firmware berhasil dikompilasi dengan Arduino CLI (flash 21%, RAM 6%), tetapi belum pernah
   diunggah ke ESP32 fisik.
 - M7 (record & playback) belum dikerjakan. Ini opsional, jadi kerjakan hanya kalau diminta.

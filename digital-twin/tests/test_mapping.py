@@ -75,3 +75,14 @@ def test_default_config_file_loads():
     from app.config import load_config
     c = load_config()
     assert c.geometry.L > 0
+
+
+def test_default_geometry_matches_config_yaml():
+    """Default kode (Config()) sama dengan config.yaml: perkiraan robot MG996R (spec 002)."""
+    from app.config import load_config
+    g_file, g_code = load_config().geometry, Config().geometry
+    assert (g_code.L, g_code.H0) == (g_file.L, g_file.H0) == (15.0, 10.0)
+    # ujung gripper terendah tetap di atas meja
+    c = Config()
+    z_lo, _ = kinematics.height_limits(c.geometry.L, c.geometry.H0, *c.mapping.pitch_range)
+    assert z_lo > 0
