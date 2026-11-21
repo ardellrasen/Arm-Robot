@@ -1,6 +1,5 @@
 """Tes VirtualESP32 (tiruan firmware) dan MockLink - memastikan mode simulasi berperilaku seperti robot asli."""
 import re
-from pathlib import Path
 
 import pytest
 
@@ -91,9 +90,9 @@ def test_mocklink_keepalive_and_change_only():
     assert link.send_angles(ServoAngles(101, 90, 0), 1.26) is True   # berubah -> kirim
 
 
-def test_firmware_constants_match_python():
-    """Konstanta di firmware/src/main.cpp harus sama dengan FirmwareParams (simulasi)."""
-    src = (Path(__file__).resolve().parent.parent / "firmware" / "src" / "main.cpp").read_text()
+def test_firmware_constants_match_python(sketch_dir):
+    """Konstanta di esp32/ArmRobot/ArmRobot.ino harus sama dengan FirmwareParams (simulasi)."""
+    src = (sketch_dir / "ArmRobot.ino").read_text()
     p = FirmwareParams()
 
     def num(name):

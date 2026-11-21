@@ -1,269 +1,156 @@
-# Robot Arm ITB Insight — Hand-Tracking Robot Arm (Computer Vision)
+# CLAUDE.md — Robot Arm ITB Insight
 
-> Dokumen ini adalah spesifikasi proyek untuk Claude Code. Simpan sebagai `CLAUDE.md` di root repo,
-> lalu minta Claude Code: *"Baca CLAUDE.md dan kerjakan milestone M1."* Kerjakan per milestone,
-> jangan semuanya sekaligus.
+Lengan robot meja 3 servo yang mengikuti gestur tangan dari webcam, untuk pameran ITB Insight.
+Tangan kiri–kanan → base (yaw), naik–turun → lengan (pitch), cubit → gripper.
 
-## 1. Ringkasan proyek
+- **Spec sistem saat ini (sumber kebenaran):** [specs/000-baseline/spec.md](specs/000-baseline/spec.md).
+  Indeks semua spec: [specs/README.md](specs/README.md).
+- **Cara pakai untuk manusia:** [README.md](README.md).
+- **Desain UI:** [digital-twin/app/web/DESIGN.md](digital-twin/app/web/DESIGN.md).
 
-Lengan robot meja sederhana untuk pameran **ITB Insight**. Visitor menggerakkan tangan di depan
-webcam dan robot mengikuti secara real-time ("efek telekinesis"):
+Repo berisi dua bagian:
+- **`esp32/ArmRobot/`**: firmware ESP32 (`ArmRobot.ino`) + `sketch.yaml` (Arduino CLI; board, core,
+  dan library dikunci). Arduino CLI adalah satu-satunya cara build.
+- **`digital-twin/`**: aplikasi laptop (`app/`, `tests/`, `tools/`, `config/`, `requirements.txt`,
+  venv di `digital-twin/.venv`). Path `app/…`, `tests/…`, `tools/…`, `config/…` di dokumen ini
+  relatif terhadap `digital-twin/`.
 
-- tangan ke **kiri–kanan** → **base** berputar
-- tangan **naik–turun** → **lengan** terangkat/turun
-- **cubit** jempol–telunjuk → **gripper** menutup
+## Spec Driven Development (WAJIB)
 
-Fitur tambahan opsional (milestone terakhir): visitor merekam gerakannya, lalu tombol **Play**
-membuat robot mengulang gerakan yang sama.
+Proyek ini mengikuti SDD. Skill yang dipakai ada di `.claude/skills/` (dari
+`addyosmani/agent-skills`, tercatat di `skills-lock.json`): `spec-driven-development`,
+`planning-and-task-breakdown`, `test-driven-development`, `incremental-implementation`.
+Aturan di bawah ini **mengalahkan** konvensi default skill tersebut kalau keduanya berbeda.
 
-Alur data:
+1. **Setiap permintaan baru yang mengubah perilaku kode harus berdasarkan spec** di
+   `specs/NNN-nama-pendek/spec.md` (template: `specs/_template/`). Kalau belum ada spec,
+   jangan menulis kode. Mulailah dengan diskusi.
+   - **Pengecualian:** perubahan yang hanya menyentuh dokumen atau teks dan tidak mengubah
+     perilaku (README, komentar, CLAUDE.md, typo di teks) boleh tanpa spec.
+   - Perubahan pada fitur yang sudah ada = spec baru yang merujuk bagian
+     `000-baseline/spec.md`. Jangan mengedit baseline sebelum perubahannya `implemented`.
+2. **Diskusi dulu, tanpa asumsi.** Sebelum dan selama menulis spec, daftar semua asumsi dan
+   pertanyaan, lalu tanyakan ke pemilik proyek (pakai AskUserQuestion). Jangan mengisi celah
+   kebutuhan dengan tebakan. Spec baru boleh berstatus `approved` hanya kalau
+   "Pertanyaan terbuka" sudah kosong **dan** pemilik proyek menyetujuinya secara eksplisit.
+3. **Gerbang per fase, satu fase per giliran:** spec → (setuju) → riset + `plan.md` → (setuju) →
+   `tasks.md` → (setuju) → implementasi. Setelah menulis spec, plan, atau tasks, **berhenti** dan
+   minta persetujuan. Jangan lanjut ke fase berikutnya di giliran yang sama.
+4. **Riset sebelum plan.** Bagian "Riset" di `plan.md` wajib diisi: kode yang terdampak
+   (path:baris), pola yang sudah ada, referensi luar (dokumentasi/datasheet), dan alternatif
+   yang dipertimbangkan. Plan dan tasks disimpan di folder spec yang sama
+   (`specs/NNN-…/plan.md` dan `tasks.md`), **bukan** di `tasks/plan.md` / `tasks/todo.md`.
+5. **Setiap kode wajib ada tesnya (TDD).** Tulis tes yang gagal dulu, baru kodenya.
+   - Python → pytest di `tests/`.
+   - JavaScript UI → pisahkan logika murni ke modul, lalu tes dengan `node --test` (Node sudah
+     terpasang, **tanpa paket npm baru**). Tampilan dicek di browser (1920×1080 dan 1366×768).
+   - Firmware C++ → perubahan perilaku dicerminkan di `VirtualESP32` (`app/link.py`) dan dites
+     dengan pytest. Konstanta dijaga oleh `test_firmware_constants_match_python`, dan sketch
+     dikompilasi oleh `test_esp32_sketch_compiles` (Arduino CLI).
+   - Kode tanpa tes tidak dianggap selesai. Satu task = kode + tes + `pytest` hijau.
+6. **Implementasi bertahap:** kerjakan satu task dari `tasks.md`, verifikasi, centang, lalu
+   lanjut. Ide baru yang muncul di tengah jalan dicatat di "Di luar cakupan" pada spec, bukan
+   langsung dikerjakan.
+7. **Penutupan:** setelah semua task selesai, ubah status spec menjadi `implemented`, gabungkan
+   perubahan ke `000-baseline/spec.md`, perbarui indeks `specs/README.md` dan README, lalu
+   sebutkan apa yang perlu dicek manual di hardware.
 
-```
-Webcam → Laptop (Python: MediaPipe Hands → filter → mapping → sudut servo → UI)
-       → USB serial → ESP32 (rate limiter) → 3 servo total
-```
+## Perintah
 
-## 2. Hardware (tetap, jangan diganti tanpa persetujuan)
+Perintah Python dijalankan dari folder `digital-twin/`. Python memakai venv 3.11 di
+`digital-twin/.venv`. Python sistem adalah 3.14, yang tidak didukung MediaPipe, jadi jangan dipakai.
 
-Robot ini **hanya punya 3 servo total**: 2 sendi gerak + 1 gripper. Jangan menambah sendi.
-
-| Komponen | Detail |
-| --- | --- |
-| Kontroler | ESP32 DevKit (Arduino core), terhubung ke laptop via USB |
-| Servo base | 1× MG90S, putaran horizontal (yaw), GPIO 13 |
-| Servo lengan | 1× MG90S, angkat/turun lengan (pitch) di atas base, GPIO 14 |
-| Servo gripper | 1× SG90, buka/tutup capit di ujung lengan, GPIO 27 |
-| Daya servo | PSU 5V ≥ 2A terpisah, kapasitor 1000 µF, GND disatukan dengan ESP32 |
-| Kamera | Webcam USB 720p 30 fps, posisi tetap menghadap area interaksi |
-| Komputer | Laptop Windows/Linux/macOS |
-
-Geometri (PLACEHOLDER — akan diukur, harus lewat config, jangan di-hardcode):
-
-- `L` panjang lengan dari sumbu servo lengan ke titik tengah gripper: 10.0 cm
-- `H0` tinggi sumbu servo lengan dari meja: 6.0 cm
-
-Konsekuensi desain 2 sendi: panjang lengan tetap, jadi ujung gripper bergerak di permukaan
-"kubah" berjari-jari `L`. Tidak ada gerak maju–mundur terpisah, dan tidak perlu estimasi jarak
-tangan ke kamera.
-
-## 3. Stack software
-
-- **Laptop:** Python 3.10+ (versi yang didukung MediaPipe saat ini), `opencv-python`,
-  `mediapipe`, `pyserial`, `numpy`, `pyyaml`, `pytest`. Dependensi di `requirements.txt`
-  (versi di-pin), pakai virtualenv.
-- **ESP32:** Arduino framework via **PlatformIO** (`platformio.ini`), library `ESP32Servo`.
-- Bahasa komentar dan teks UI: **Bahasa Indonesia**. Nama variabel/fungsi: English.
-
-## 4. Struktur repo yang diharapkan
-
-```
-robot-arm-itb-insight/
-├── CLAUDE.md
-├── README.md                  # cara setup, kalibrasi, menjalankan
-├── requirements.txt
-├── config/
-│   └── config.yaml            # SEMUA parameter yang bisa dikalibrasi
-├── firmware/
-│   ├── platformio.ini
-│   └── src/main.cpp
-├── app/
-│   ├── main.py                # entry point: python -m app.main
-│   ├── config.py              # load + validasi config.yaml
-│   ├── tracker.py             # MediaPipe Hands → fitur tangan
-│   ├── filters.py             # EMA dan One Euro filter
-│   ├── mapping.py             # fitur tangan → (yaw, pitch, grip)
-│   ├── kinematics.py          # FK untuk visualisasi + konversi tinggi ↔ pitch
-│   ├── servo_map.py           # sudut sendi → sudut servo (offset, arah, batas)
-│   ├── link.py                # serial ke ESP32 + MockLink (tanpa hardware)
-│   ├── ui.py                  # tampilan, tombol, overlay, visual robot
-│   ├── state.py               # state machine aplikasi
-│   └── recorder.py            # OPSIONAL (M7): rekam / simpan / playback
-├── tools/
-│   ├── calibrate_servo.py     # tool interaktif kalibrasi offset & batas servo
-│   └── serial_console.py      # kirim perintah manual ke ESP32
-└── tests/
-    ├── test_mapping.py
-    ├── test_kinematics.py
-    └── test_servo_map.py
+```bash
+py -3.11 -m venv .venv && .venv\Scripts\python -m pip install -r requirements.txt   # setup sekali
+.venv\Scripts\python -m pytest -q                                   # semua tes, harus lulus (~2–3 menit)
+.venv\Scripts\python -m pytest -q -k "not compiles"                 # tes cepat tanpa kompilasi ESP32
+.venv\Scripts\python -m app.main --mode sim --demo                  # simulasi, tangan virtual otomatis
+.venv\Scripts\python -m app.main --mode sim --mouse                 # simulasi, mouse = tangan
+.venv\Scripts\python -m app.main --mode sim                         # simulasi + webcam
+.venv\Scripts\python -m app.main --mode real --port COM5            # robot asli
+.venv\Scripts\python -m app.main --ui opencv --no-window --frames 60 --snapshot out.png   # cek UI lama tanpa jendela
+.venv\Scripts\python tools\serial_console.py --mock                 # console protokol (tanpa hardware)
+.venv\Scripts\python tools\calibrate_servo.py --mock                # latihan kalibrasi
 ```
 
-## 5. Protokol serial (Laptop ↔ ESP32)
+Firmware, dijalankan dari root repo (Arduino CLI 1.5.1 sudah terpasang):
 
-115200 baud, teks ASCII, satu perintah per baris diakhiri `\n`. Angka bulat derajat servo (0–180).
-
-| Arah | Perintah | Arti |
-| --- | --- | --- |
-| → ESP32 | `A <base> <lengan> <grip>` | Target sudut servo; `grip` 0 = buka, 1 = tutup |
-| → ESP32 | `H` | Kembali pelan ke pose home dari konstanta firmware |
-| → ESP32 | `S <deg_per_tick>` | Ubah batas kecepatan (derajat per tick 20 ms) |
-| → ESP32 | `P` | Ping |
-| ← ESP32 | `READY` | Dikirim sekali setelah boot |
-| ← ESP32 | `OK` | Balasan untuk `P`, `H`, `S` |
-| ← ESP32 | `ERR <pesan>` | Perintah tidak valid |
-
-## 6. Spesifikasi firmware ESP32 (`firmware/src/main.cpp`)
-
-- 3 servo: base (GPIO 13), lengan (GPIO 14), gripper (GPIO 27).
-- Loop servo tetap **50 Hz** (tick 20 ms). Tiap tick, sudut saat ini bergerak menuju target
-  maksimal `MAX_STEP` derajat (default 3°/tick ≈ 150°/s). Ini rate limiter utama.
-- Batas sudut min/max per servo dan pose home sebagai konstanta di atas file.
-  Target selalu di-`constrain` ke batas itu.
-- Sudut gripper buka/tutup berupa konstanta (default 20° / 80°).
-- **Watchdog:** tidak ada perintah `A` selama 1 detik → tahan posisi terakhir.
-  Selama 10 detik → bergerak pelan ke home.
-- Parsing tanpa blocking; baris rusak dibalas `ERR` dan diabaikan.
-- Saat boot: attach servo di pose home, lalu kirim `READY`.
-
-## 7. Spesifikasi aplikasi Python
-
-### 7.1 Tracker (`tracker.py`)
-- MediaPipe Hands, `max_num_hands=1`, confidence dari config.
-- Frame di-mirror (`cv2.flip(frame, 1)`) agar gerakan terasa natural.
-- Output per frame: `HandFeatures(x, y, pinch, visible)`:
-  - `x, y` = posisi landmark 9 (pangkal jari tengah), ternormalisasi 0–1
-  - `pinch` = jarak landmark 4 → 8, dinormalisasi dengan ukuran tangan
-    (jarak landmark 0 → 9) supaya tidak bergantung jarak tangan ke kamera
-- Kalau ada beberapa tangan di frame, pakai yang terbesar (paling dekat).
-
-### 7.2 Filter (`filters.py`)
-- Implementasikan **One Euro filter** (default) dan EMA; pilihan dan parameter dari config.
-- Diterapkan ke `x` dan `y` sebelum mapping.
-
-### 7.3 Mapping (`mapping.py`)
-- `x` → `yaw` derajat (default ±60°), linear dengan clamp.
-- `y` → **tinggi ujung gripper** `z` (cm) dalam rentang config, lalu dikonversi ke `pitch`
-  oleh `kinematics.py`. Opsi config `y_mode: "height" | "angle"`:
-  - `height` (default): tangan naik X → ujung gripper naik secara linear (terasa lebih natural)
-  - `angle`: `y` langsung linear ke `pitch`
-- `pinch < pinch_close` → grip = 1; `pinch > pinch_open` → grip = 0 (**hysteresis**, supaya
-  gripper tidak berkedip).
-
-### 7.4 Kinematika (`kinematics.py`)
-- Konversi tinggi ke pitch: `pitch = asin((z − H0) / L)`, dengan `z` di-clamp ke
-  `[H0 − L·sin(pitch_max_down), H0 + L·sin(pitch_max_up)]` agar asin selalu valid.
-- FK untuk visualisasi: ujung gripper = `(L·cos(pitch)·cos(yaw), L·cos(pitch)·sin(yaw), H0 + L·sin(pitch))`.
-- Fungsi pure (tanpa I/O), punya unit test.
-
-### 7.5 Servo map (`servo_map.py`)
-- `servo_deg = offset + sign × joint_deg` untuk base dan lengan, lalu clamp ke `min/max`.
-- Gripper: `open`/`close` dari config. Semua nilai dari config.
-
-### 7.6 Link (`link.py`)
-- `SerialLink` (pyserial, non-blocking, auto-reconnect kalau kabel dicabut) dan `MockLink`
-  (log perintah, tanpa hardware). Dipilih lewat `--mock` atau config.
-- Kirim `A ...` hanya kalau nilainya berubah, atau minimal tiap 200 ms (keep-alive watchdog).
-
-### 7.7 State machine (`state.py`)
-
-```
-IDLE ──tangan terdeteksi──▶ LIVE ──tidak ada tangan > N detik──▶ IDLE
-  ▲                                                               │
-  └──────────────────────── E-STOP (kapan pun) ◀──────────────────┘
+```bash
+arduino-cli compile esp32/ArmRobot                                  # build pertama ~12 menit, berikutnya ~20 detik
+arduino-cli upload -p COM5 esp32/ArmRobot                           # upload ke ESP32 fisik
 ```
 
-- IDLE: robot di home, layar menampilkan ajakan ("Angkat tanganmu di area kotak").
-- LIVE: robot mengikuti tangan. Kalau tangan hilang sebentar, robot **menahan posisi terakhir**.
-- E-STOP (keyboard `Space` dan tombol UI) selalu bisa: hold posisi, masuk IDLE.
-- Kalau M7 dikerjakan, tambahkan state RECORDING dan PLAYING (lihat 7.9).
+Shortcut di root: `jalankan_simulasi.bat` / `jalankan_asli.bat` (masuk ke `digital-twin/`, argumen
+tambahan diteruskan).
 
-### 7.8 UI (`ui.py`)
-- Jendela OpenCV, mode fullscreen (opsi windowed untuk development).
-- Preview kamera dengan landmark tangan, kotak area interaksi, indikator state besar,
-  status koneksi ESP32, dan FPS.
-- **Visual robot** di pojok: tampak atas (yaw) dan tampak samping (pitch) dari FK, plus status
-  gripper. Ini membuat sistem bisa dites tanpa robot.
-- Tombol klik mouse besar: **E-STOP** (dan Start/Stop/Play kalau M7 dikerjakan).
-  Shortcut: `Space` e-stop, `q` keluar, `c` mode kalibrasi.
-- Teks UI Bahasa Indonesia, ramah visitor.
+Untuk menguji UI web tanpa membuka browser otomatis, pakai `--no-browser`. Saat menguji, pakai
+`--web-port 8766`, karena pengguna sering sedang menjalankan aplikasinya sendiri di port 8765.
+Jangan mematikan proses milik pengguna, dan jangan kirim perintah `quit` ke port 8765.
 
-### 7.9 Recorder (`recorder.py`) — OPSIONAL, hanya di M7
-- Rekam `(t_relatif_detik, base, lengan, grip)` sudut servo yang benar-benar dikirim.
-- Durasi maksimal dari config (default 30 detik), lalu otomatis stop.
-- Playback: gerak pelan ke frame pertama (lead-in 1 detik), lalu kirim tiap frame sesuai
-  timestamp aslinya. Selama PLAYING, input kamera diabaikan.
-- Simpan/muat CSV di `recordings/` (di-.gitignore).
+## Arsitektur
 
-## 8. `config/config.yaml` (contoh awal, semua nilai PLACEHOLDER)
-
-```yaml
-serial:
-  port: "COM5"          # atau /dev/ttyUSB0
-  baud: 115200
-  mock: false
-camera:
-  index: 0
-  width: 1280
-  height: 720
-  mirror: true
-geometry:
-  L: 10.0
-  H0: 6.0
-tracking:
-  min_detection_confidence: 0.7
-  min_tracking_confidence: 0.6
-filter:
-  type: one_euro        # one_euro | ema
-  min_cutoff: 1.0
-  beta: 0.02
-  ema_alpha: 0.3
-mapping:
-  x_range: [0.15, 0.85]
-  yaw_range: [60, -60]          # derajat
-  y_mode: height                # height | angle
-  y_range: [0.85, 0.15]         # bawah frame → atas frame
-  pitch_range: [-30, 60]        # derajat, dipakai untuk clamp
-  pinch_close: 0.35             # relatif terhadap ukuran tangan
-  pinch_open: 0.50
-servos:                         # servo_deg = offset + sign * joint_deg
-  base:   {offset: 90, sign: 1, min: 20, max: 160}
-  lengan: {offset: 90, sign: 1, min: 30, max: 160}
-  grip:   {open: 20, close: 80}
-ui:
-  fullscreen: true
-  idle_timeout_s: 3
-recording:                      # hanya dipakai kalau M7 dikerjakan
-  enabled: false
-  max_seconds: 30
-  lead_in_seconds: 1.0
+```
+sources.py (Camera/Video/Mouse) → tracker.py (MediaPipe → HandFeatures)
+  → controller.py (filter → mapping → state machine → servo_map → link) → Telemetry
+  → web_server.py (SSE /events, MJPEG /stream.mjpg, POST /api/cmd) → app/web/ (Three.js)
+  → atau ui.py (jendela OpenCV lama, --ui opencv)
+link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnect)
 ```
 
-## 9. Milestone (kerjakan berurutan, berhenti dan laporkan di akhir tiap milestone)
+- **Logika pure, punya unit test:** `kinematics.py`, `mapping.py`, `servo_map.py`, `filters.py`, `state.py`.
+- **`controller.py`** berisi seluruh logika per frame dan tidak tergantung UI. Kedua UI hanya memanggil
+  `Controller.step()`. Jangan memindahkan logika kontrol ke `main.py` atau ke JavaScript.
+- **`link.py` → `VirtualESP32`** adalah tiruan firmware dalam Python: parsing, clamp, rate limit 50 Hz,
+  watchdog 1 s / 10 s. Kelas ini dipakai sebagai perangkat di mode simulasi, dan sebagai "bayangan"
+  di mode asli untuk memperkirakan posisi servo (ESP32 tidak mengirim balik posisi).
+- **`app/web/`** sepenuhnya offline. Three.js r160 dan font IBM Plex ada di `vendor/` dan `fonts/`,
+  dimuat lewat importmap tanpa bundler. Jangan menambah CDN.
+- **`twin.js`** membangun model 3D secara prosedural dari `geometry.L` / `H0`, bukan dari file CAD.
+  Koordinat robot (x maju, y kiri, z atas) dipetakan ke three sebagai (x, z, −y).
 
-- **M1 — Firmware & serial:** firmware ESP32 lengkap (bagian 6) + `tools/serial_console.py`.
-  Selesai jika: `A 90 90 0`, `A 120 60 1`, `H`, `P` bekerja dari console dan servo bergerak halus.
-- **M2 — Mapping, kinematika, servo map + tes:** `config.py`, `mapping.py`, `kinematics.py`,
-  `servo_map.py`, unit test. Selesai jika: `pytest` lulus, termasuk clamp di luar rentang,
-  konsistensi tinggi → pitch → FK, hysteresis gripper, dan batas servo.
-- **M3 — Tracker & UI tanpa hardware:** jalan dengan `--mock`, menampilkan landmark, area interaksi,
-  dan visual robot. Selesai jika: tangan digerakkan dan visual robot mengikuti dengan halus.
-- **M4 — Integrasi live:** `SerialLink` + rate limiting kirim + keep-alive watchdog.
-  Selesai jika: robot fisik mengikuti tangan dan gripper menutup saat dicubit.
-- **M5 — Mode pameran:** fullscreen, state machine IDLE/LIVE/E-STOP, auto-reconnect,
-  teks ajakan, tahan posisi saat tangan hilang.
-- **M6 — Tool kalibrasi:** `tools/calibrate_servo.py` untuk mencari offset/sign/batas tiap servo
-  dan sudut buka/tutup gripper secara interaktif, lalu menulis ke `config.yaml`.
-- **M7 — OPSIONAL: Record & playback:** hanya dikerjakan kalau diminta. Recorder + state
-  RECORDING/PLAYING + tombol Start/Stop/Play. Selesai jika: rekaman 10 detik diputar ulang
-  dengan selisih durasi < 2%.
+## Keputusan yang menyimpang dari spesifikasi asli
 
-## 10. Aturan kerja untuk Claude Code
+1. **UI utama = web (Three.js digital twin)**, bukan jendela OpenCV (`ui.backend: web`).
+   `ui.py` tetap ada sebagai cadangan dan harus tetap jalan.
+2. **Perintah serial tambahan `G <open> <close>`** (balasan `OK`): sudut gripper dikirim dari
+   `config.yaml` saat terhubung, supaya config tetap jadi satu-satunya sumber kalibrasi.
+3. **E-STOP terkunci (latched):** robot diam sampai Space atau tombol ditekan lagi, lalu masuk IDLE.
+   Di spesifikasi asli E-STOP langsung ke IDLE, padahal IDLE langsung berubah ke LIVE begitu ada
+   tangan, jadi tombol darurat tidak akan berguna.
+4. **Mode dipilih dengan `--mode sim|real`** (`--mock` = alias sim), dengan default dari
+   `serial.mock` (saat ini `true`). Sumber input tambahan: `--mouse` dan `--demo`.
+5. **OpenCV:** pakai `opencv-contrib-python` (bawaan MediaPipe), jangan pasang `opencv-python`
+   juga karena keduanya bentrok. MediaPipe di-pin di 0.10.21 karena versi baru menghapus `mp.solutions`.
+6. **Server web memakai socket eksklusif** (`SO_EXCLUSIVEADDRUSE` di Windows), supaya instance kedua
+   gagal dengan pesan jelas, bukan diam-diam ikut memakai port yang sama.
 
-- Robot hanya punya **3 servo** (base, lengan, gripper). Jangan menambah sendi, IK multi-link,
-  atau estimasi jarak/depth.
-- Jangan hardcode parameter fisik; semuanya lewat `config.yaml`.
-- Logika inti (mapping, kinematika, servo map) harus pure dan punya unit test.
-- Semua fitur harus bisa dijalankan dengan `--mock` (tanpa ESP32) dan `--video <file>`
-  (input video, bukan webcam) untuk pengujian.
-- Keselamatan: sudut servo selalu di-clamp di Python **dan** di firmware; kecepatan dibatasi
-  di firmware.
-- Jangan menambah dependensi berat (ROS, PyTorch, dsb.) tanpa bertanya.
-- Setelah tiap milestone: jalankan tes, perbarui `README.md`, dan ringkas apa yang perlu dicek
-  manual di hardware.
-- Kalau ada keputusan desain yang ambigu, tanya dulu sebelum menulis banyak kode.
+## Aturan yang wajib dijaga
 
-## 11. Hal yang belum diputuskan (tanyakan kalau relevan)
+- **Hanya 3 servo.** Jangan menambah sendi, IK multi-link, atau estimasi kedalaman.
+- **Parameter fisik hanya lewat `config/config.yaml`.** Setiap kunci baru harus ditambahkan juga
+  ke dataclass dan `validate()` di `app/config.py`, karena kunci yang tidak dikenal akan ditolak.
+- **Clamp dua kali:** di Python (`servos.*.min/max`) **dan** di firmware (`MIN_DEG/MAX_DEG`).
+- **Firmware ↔ simulasi harus sinkron.** Kalau `esp32/ArmRobot/ArmRobot.ino` diubah (konstanta atau
+  perilaku), ubah juga `FirmwareParams` / `VirtualESP32` di `app/link.py`.
+  `tests/test_link.py::test_firmware_constants_match_python` akan gagal kalau konstantanya berbeda.
+- **Semua fitur harus bisa dijalankan tanpa hardware** (`--mode sim`) dan dengan `--video <file>`.
+- **Bahasa:** komentar dan teks UI dalam Bahasa Indonesia. Nama variabel dan fungsi dalam Inggris.
+- **Dependensi:** jangan tambah yang berat (ROS, PyTorch, framework web) tanpa bertanya.
+  Server web sengaja hanya memakai library standar Python.
+- **Kalau mengubah UI:** ikuti token dan prinsip di `app/web/DESIGN.md`, yaitu abu netral, warna
+  hanya untuk status, satu keluarga font (IBM Plex Sans), tanpa glow/neon/kaca, tanpa label
+  huruf kapital berjarak, dan sentence case. Setelah itu cek di browser pada 1920×1080 **dan** 1366×768.
+- **Setelah perubahan:** jalankan `pytest`, perbarui README kalau perilaku atau perintah berubah,
+  dan sebutkan apa yang perlu dicek manual di hardware.
 
-- Ukuran final `L`, `H0`, dan bentuk gripper.
-- Rentang putar base dan rentang angkat lengan yang aman secara mekanik.
-- Apakah record & playback (M7) jadi dipakai di pameran.
-- UI tetap di jendela OpenCV atau pindah ke web/PyGame untuk tampilan yang lebih bagus.
+## Status
+
+- Detail status dan celah yang diketahui: `specs/000-baseline/spec.md` §4 dan §7.
+- M1–M6 sudah diimplementasikan dan dites di simulasi. **Belum pernah dites di hardware asli.**
+- Logika JS UI belum punya tes otomatis (utang tes; harus lewat spec sendiri sebelum dikerjakan).
+- Firmware berhasil dikompilasi dengan Arduino CLI (flash 21%, RAM 6%), tetapi belum pernah
+  diunggah ke ESP32 fisik.
+- M7 (record & playback) belum dikerjakan. Ini opsional, jadi kerjakan hanya kalau diminta.
+  `recording.*` di config sudah disiapkan.
+- Belum diputuskan: ukuran final `L`/`H0` dan bentuk gripper, serta rentang sudut aman secara mekanik.
+- Repo: https://github.com/ardellrasen/Arm-Robot (public, branch `main`).

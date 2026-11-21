@@ -1,7 +1,7 @@
 """Komunikasi laptop <-> ESP32.
 
 - `VirtualESP32` : tiruan firmware di Python (protokol, rate limiter 50 Hz, watchdog, clamp).
-                   Logikanya HARUS sama dengan firmware/src/main.cpp.
+                   Logikanya HARUS sama dengan esp32/ArmRobot/ArmRobot.ino.
 - `MockLink`     : MODE SIMULASI. Perintah dikirim ke VirtualESP32, tanpa hardware.
 - `SerialLink`   : MODE ASLI. pyserial, non-blocking, auto-reconnect. Menyimpan VirtualESP32
                    sebagai "bayangan" untuk memperkirakan posisi servo sebenarnya di UI.
@@ -23,7 +23,7 @@ TICK_S = 0.020  # 50 Hz, sama dengan firmware
 
 @dataclass
 class FirmwareParams:
-    """Konstanta firmware (salinan dari bagian atas firmware/src/main.cpp)."""
+    """Konstanta firmware (salinan dari bagian atas esp32/ArmRobot/ArmRobot.ino)."""
     min_deg: tuple = (20, 30, 0)        # base, lengan, gripper
     max_deg: tuple = (160, 160, 180)
     home: tuple = (90, 90)              # base, lengan

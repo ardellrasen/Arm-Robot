@@ -1,0 +1,10 @@
+profiles:
+  esp32dev:
+    notes: ESP32 DevKit (WROOM-32), core esp32 + ESP32Servo
+    fqbn: esp32:esp32:esp32
+    platforms:
+      - platform: esp32:esp32 (3.3.12)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+    libraries:
+      - ESP32Servo (3.2.1)
+default_profile: esp32dev

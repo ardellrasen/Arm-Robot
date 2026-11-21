@@ -1,3 +1,3 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0digital-twin"
 .venv\Scripts\python -m app.main --mode sim %*

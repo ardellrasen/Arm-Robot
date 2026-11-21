@@ -1,7 +1,14 @@
 # Robot Arm ITB Insight — Hand-Tracking Robot Arm
 
 Gerakkan tangan di depan webcam dan robot 3 servo (base, lengan, gripper) mengikutinya.
-Spesifikasi lengkap ada di [CLAUDE.md](CLAUDE.md), salinan dari `PANDUAN_ARM_ROBOT.md`.
+Spesifikasi sistem ada di [specs/000-baseline/spec.md](specs/000-baseline/spec.md).
+
+Repo ini berisi dua bagian:
+
+| Folder | Isi | Build / jalankan |
+| --- | --- | --- |
+| [`esp32/ArmRobot/`](esp32/ArmRobot/) | Kode ESP32 (sketch Arduino) + `sketch.yaml` | `arduino-cli compile esp32/ArmRobot` |
+| [`digital-twin/`](digital-twin/) | Aplikasi laptop: hand tracking, simulasi, UI 3D, tools, tes | `jalankan_simulasi.bat` |
 
 ## Dua mode
 
@@ -10,7 +17,8 @@ Spesifikasi lengkap ada di [CLAUDE.md](CLAUDE.md), salinan dari `PANDUAN_ARM_ROB
 | **SIMULASI** | `python -m app.main --mode sim` | Tidak. ESP32 ditiru oleh `VirtualESP32` (rate limiter 50 Hz, watchdog, clamp — persis firmware) |
 | **ASLI** | `python -m app.main --mode real --port COM5` | Ya, lewat USB |
 
-Kalau `--mode` tidak diberikan, mode dipilih dari `serial.mock` di `config/config.yaml`
+Perintah `python -m app.main` dijalankan dari folder `digital-twin/`.
+Kalau `--mode` tidak diberikan, mode dipilih dari `serial.mock` di `digital-twin/config/config.yaml`
 (`true` = simulasi). Tampilan, mapping, dan state machine **sama persis** di kedua mode. Yang
 berbeda hanya objek link (`MockLink` atau `SerialLink`), jadi kalau robot sudah jadi kamu cukup
 ganti mode.
@@ -27,9 +35,11 @@ mis. `jalankan_simulasi.bat --mouse`).
 
 ## Setup laptop (sekali saja)
 
-MediaPipe butuh Python 3.10–3.12. Di laptop ini sudah ada Python 3.11:
+MediaPipe butuh Python 3.10–3.12. Di laptop ini sudah ada Python 3.11. Venv ada di
+`digital-twin/.venv`:
 
 ```bash
+cd digital-twin
 py -3.11 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m pytest -q
@@ -39,8 +49,9 @@ py -3.11 -m venv .venv
 
 Saat aplikasi dijalankan, Python membuka server lokal di `http://localhost:8765` dan jendela
 aplikasi Edge/Chrome (tanpa address bar). Semua file UI (Three.js r160, font IBM Plex Sans/Mono)
-ada di `app/web/`, jadi UI **tetap jalan tanpa internet** di lokasi pameran. Konsep visual, token
-warna/tipe, dan alasan desainnya dicatat di [app/web/DESIGN.md](app/web/DESIGN.md).
+ada di `digital-twin/app/web/`, jadi UI **tetap jalan tanpa internet** di lokasi pameran. Konsep
+visual, token warna/tipe, dan alasan desainnya dicatat di
+[digital-twin/app/web/DESIGN.md](digital-twin/app/web/DESIGN.md).
 
 - **Digital twin 3D.** Model robot dibuat prosedural dari `geometry.L` / `H0`: pedestal, servo
   base & lengan MG90S, lengan, dan gripper SG90 dengan 2 rahang. Pose model mengikuti posisi servo
@@ -76,14 +87,19 @@ tangan hilang sebentar, posisi ditahan) → kembali SIAGA setelah `ui.idle_timeo
 
 ## Firmware ESP32 (saat hardware siap)
 
-1. Rangkai sesuai CLAUDE.md §2: base GPIO 13, lengan GPIO 14, gripper GPIO 27. Servo diberi daya
-   dari PSU 5 V ≥ 2 A terpisah, pasang kapasitor 1000 µF, dan **satukan GND dengan ESP32**.
-2. Install PlatformIO (ekstensi VS Code, atau `pip install platformio`), lalu:
+1. Rangkai sesuai [baseline spec §2](specs/000-baseline/spec.md): base GPIO 13, lengan GPIO 14,
+   gripper GPIO 27. Servo diberi daya dari PSU 5 V ≥ 2 A terpisah, pasang kapasitor 1000 µF, dan
+   **satukan GND dengan ESP32**.
+2. Build dan upload dengan [Arduino CLI](https://arduino.github.io/arduino-cli/) dari root repo.
+   Board (`esp32:esp32:esp32`), core esp32 3.3.12, dan library ESP32Servo 3.2.1 dikunci di
+   `esp32/ArmRobot/sketch.yaml`, jadi tidak perlu memasang core atau library secara manual.
    ```bash
-   cd firmware
-   pio run -t upload
+   arduino-cli compile esp32/ArmRobot
+   arduino-cli upload -p COM5 esp32/ArmRobot
    ```
-3. Cek dengan console:
+   Build pertama di laptop baru butuh sekitar 12 menit karena Arduino CLI mengunduh core dan
+   toolchain. Build berikutnya sekitar 20 detik.
+3. Cek dengan console (dari folder `digital-twin/`):
    ```bash
    .venv\Scripts\python tools\serial_console.py --port COM5
    ```
@@ -99,7 +115,7 @@ tangan hilang sebentar, posisi ditahan) → kembali SIAGA setelah `ui.idle_timeo
 
 ### Protokol serial
 
-Sesuai CLAUDE.md §5, ditambah satu perintah: `G <open> <close>` untuk mengatur sudut buka/tutup
+Sesuai [baseline spec §3.3](specs/000-baseline/spec.md), termasuk satu perintah: `G <open> <close>` untuk mengatur sudut buka/tutup
 gripper. Aplikasi mengirim perintah ini otomatis saat terhubung, sehingga `config.yaml` tetap jadi
 satu-satunya sumber nilai kalibrasi. Setelah menerima `READY` (atau `OK` dari ping), aplikasi
 mengirim `S` dan `G`. Kalau kabel dicabut, aplikasi otomatis mencoba menyambung lagi tiap 1 detik.
@@ -110,8 +126,8 @@ mengirim `S` dan `G`. Kalau kabel dicabut, aplikasi otomatis mencoba menyambung 
 - Kecepatan dibatasi firmware: 3°/tick (≈150°/s), pulang ke home 1°/tick.
 - Watchdog firmware: kalau tidak ada perintah `A` selama 1 detik, robot menahan posisi. Setelah
   10 detik, robot pulang pelan ke home.
-- Kalau batas di firmware diubah, ubah juga `FirmwareParams` di `app/link.py`.
-  `tests/test_link.py` akan gagal kalau keduanya tidak sama.
+- Kalau batas di `esp32/ArmRobot/ArmRobot.ino` diubah, ubah juga `FirmwareParams` di
+  `digital-twin/app/link.py`. `digital-twin/tests/test_link.py` akan gagal kalau keduanya tidak sama.
 
 ## Yang perlu dicek manual di hardware
 
@@ -124,17 +140,35 @@ mengirim `S` dan `G`. Kalau kabel dicabut, aplikasi otomatis mencoba menyambung 
 - [ ] Cabut USB saat LIVE → robot menahan posisi, lalu pulang ke home setelah 10 detik. Colok lagi →
       aplikasi tersambung otomatis
 
+## Cara mengembangkan (Spec Driven Development)
+
+Setiap perubahan perilaku dimulai dari dokumen spec di [specs/](specs/README.md): diskusi →
+spec disetujui → riset + plan → tasks → implementasi dengan tes lebih dulu. Spec sistem saat ini
+ada di [specs/000-baseline/spec.md](specs/000-baseline/spec.md). Skill SDD untuk Claude Code ada
+di `.claude/skills/`. Untuk memasangnya ulang dari `skills-lock.json`, jalankan
+`npx skills experimental_install`.
+
 ## Struktur
 
 ```
-app/        main.py, controller.py, config.py, tracker.py, sources.py, filters.py, mapping.py,
-            kinematics.py, servo_map.py, link.py, state.py, web_server.py, ui.py (OpenCV lama)
-app/web/    index.html, css/, js/twin.js (model 3D), js/hud.js, js/main.js, vendor/three, fonts/
-firmware/   platformio.ini, src/main.cpp
-tools/      serial_console.py, calibrate_servo.py
-tests/      48 unit test (pytest): logika, firmware sim, SerialLink port palsu, server web
-config/     config.yaml
+esp32/ArmRobot/       ArmRobot.ino (firmware), sketch.yaml (board + versi core/library)
+digital-twin/
+  app/                main.py, controller.py, config.py, tracker.py, sources.py, filters.py,
+                      mapping.py, kinematics.py, servo_map.py, link.py, state.py, web_server.py,
+                      ui.py (OpenCV lama)
+  app/web/            index.html, css/, js/twin.js (model 3D), js/hud.js, js/main.js, vendor/three, fonts/
+  tools/              serial_console.py, calibrate_servo.py
+  tests/              unit test (pytest): logika, firmware sim, SerialLink port palsu, server web,
+                      kompilasi sketch ESP32 (di-skip kalau arduino-cli tidak ada), dokumen
+  config/config.yaml
+  requirements.txt
+specs/                dokumen spec per fitur (spec.md, plan.md, tasks.md) + template
+.claude/skills/       skill SDD (spec, planning, TDD, incremental)
+jalankan_*.bat        shortcut Windows (menjalankan digital-twin)
 ```
+
+Menjalankan semua tes (dari `digital-twin/`): `.venv\Scripts\python -m pytest -q`. Tes kompilasi
+ESP32 memakan waktu sekitar 2–3 menit. Untuk tes cepat, lewati dengan `-k "not compiles"`.
 
 Status milestone: M1–M6 sudah diimplementasikan dan dites di simulasi, tetapi belum diuji di
 hardware. M7 (record & playback) opsional dan belum dikerjakan.
