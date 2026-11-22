@@ -1,10 +1,12 @@
 """Console manual untuk ESP32.
 
   python tools/serial_console.py --port COM5     # robot asli
-  python tools/serial_console.py --mock          # simulasi (VirtualESP32)
+  python tools/serial_console.py                 # robot asli, port otomatis (serial.port: auto)
+  python tools/serial_console.py --mock          # firmware asli di laptop (SIL, butuh g++)
 
-Ketik perintah protokol, mis.:  A 90 90 0   A 120 60 1   H   P   S 2   G 20 80
-Perintah lokal: 'pos' (simulasi: tampilkan posisi servo), 'quit'.
+Ketik perintah protokol, mis.:  A 90 90 0   A 120 60 1   H   P   S 2   G 20 80   T 0   T 1
+Firmware mengirim laporan status "T posisi | target | AKTIF/TAHAN/PULANG" (spec 004).
+Perintah lokal: 'quit'.
 """
 from __future__ import annotations
 
@@ -17,35 +19,39 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import load_config  # noqa: E402
-from app.link import VirtualESP32  # noqa: E402
+from app import sil  # noqa: E402
 
 
 class SimDevice:
-    def __init__(self):
-        self.dev = VirtualESP32()
-        print("< READY   (simulasi)")
-        self._stop = False
-        threading.Thread(target=self._loop, daemon=True).start()
+    """Firmware ASLI dijalankan di laptop (program SIL), diajak bicara lewat stdin/stdout."""
 
-    def _loop(self):
-        while not self._stop:
-            self.dev.advance(time.monotonic())
-            time.sleep(0.01)
+    def __init__(self):
+        import subprocess
+        exe = sil.build_sil().exe
+        self.proc = subprocess.Popen([str(exe), "--clock", "real"], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        print("Firmware asli berjalan di laptop (SIL).")
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        for raw in iter(self.proc.stdout.readline, b""):
+            s = raw.decode("ascii", errors="replace").strip()
+            if s:
+                print(f"< {s}")
 
     def send(self, line: str):
-        for r in self.dev.handle_line(line, time.monotonic()):
-            print(f"< {r}")
+        self.proc.stdin.write((line + "\n").encode("ascii"))
+        self.proc.stdin.flush()
 
     def extra(self, line: str) -> bool:
-        if line == "pos":
-            b, l, g = self.dev.position()
-            print(f"  posisi servo: base={b:.0f} lengan={l:.0f} grip={g:.0f}  "
-                  f"(watchdog: {self.dev.watchdog_state})")
-            return True
         return False
 
     def close(self):
-        self._stop = True
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=1.0)
+        except Exception:
+            self.proc.kill()
 
 
 class RealDevice:
@@ -88,7 +94,23 @@ def main():
     p.add_argument("--config")
     a = p.parse_args()
     cfg = load_config(a.config)
-    dev = SimDevice() if a.mock else RealDevice(a.port or cfg.serial.port, cfg.serial.baud)
+    if a.mock:
+        try:
+            dev = SimDevice()
+        except (sil.SilUnavailable, sil.SilBuildError) as e:
+            print(f"[SIL] {e}")
+            return
+    else:
+        port = a.port or cfg.serial.port
+        if port.lower() == "auto":
+            from app.ports import list_esp32_ports
+            cands = list_esp32_ports()
+            if not cands:
+                print("ESP32 tidak ditemukan (CP2102/CH340/CH9102). Colok board atau pakai --port COMx.")
+                return
+            port = cands[0].device
+            print(f"Port otomatis: {port} ({cands[0].chip})")
+        dev = RealDevice(port, cfg.serial.baud)
     print("Ketik perintah (quit untuk keluar). Ingat: tanpa perintah A selama 1 s robot menahan "
           "posisi, 10 s pulang ke home.")
     try:

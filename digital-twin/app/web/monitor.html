@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Serial monitor — Lengan Robot ITB Insight</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/monitor.css">
+</head>
+<body class="monitor" data-state="IDLE">
+  <header class="mon-bar">
+    <h1>Serial monitor</h1>
+    <span class="mon-conn" id="monConn">Menyambung…</span>
+    <div class="mon-tools">
+      <label class="mon-check"><input type="checkbox" id="hideStatus"> Sembunyikan laporan status (T)</label>
+      <button type="button" id="pauseBtn" aria-pressed="false">Jeda gulir</button>
+      <button type="button" id="clearBtn">Bersihkan</button>
+    </div>
+  </header>
+
+  <main class="mon-log" id="monLog" aria-live="polite" aria-label="Baris serial">
+    <p class="mon-empty" id="monEmpty">Belum ada baris serial.</p>
+    <ol id="monLines"></ol>
+  </main>
+
+  <footer class="mon-send">
+    <form id="sendForm" autocomplete="off">
+      <label for="sendInput">Kirim perintah ke ESP32</label>
+      <div class="mon-send-row">
+        <input id="sendInput" maxlength="63" spellcheck="false" placeholder="mis. P, T 0, A 100 90 0">
+        <button type="submit" id="sendBtn">Kirim</button>
+      </div>
+      <p class="mon-hint" id="sendHint"></p>
+    </form>
+  </footer>
+
+  <script type="module" src="js/monitor.js"></script>
+</body>
+</html>

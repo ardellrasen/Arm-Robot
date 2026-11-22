@@ -87,6 +87,11 @@ kbd {
 .sys .link.bad dd { color: var(--warn); }
 #linkText { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
 .sys .clock dd { font-size: var(--t-lg); font-weight: 500; }
+.tool-btn {
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius);
+  padding: 5px 12px; font-size: var(--t-sm); font-weight: 500;
+}
+.tool-btn:hover { border-color: var(--ink-2); }
 
 /* ---------- main ---------- */
 .main { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(360px, 27vw, 520px); }
@@ -262,7 +267,8 @@ body[data-state="ESTOP"] .state-icon { border-radius: 3px; background: var(--sta
 .howto svg { width: 28px; height: 28px; flex: none; fill: none; stroke: var(--ink-2); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .howto small { display: block; font-weight: 400; color: var(--ink-3); font-size: var(--t-xs); }
 .keys { display: grid; grid-template-columns: auto auto; gap: var(--sp-1) var(--sp-4); font-size: var(--t-xs); color: var(--ink-3); }
-body[data-mode="ASLI"] .sim-only { display: none; }
+body[data-mode="ASLI"] .sim-only,
+body[data-mode="SIL"] .sim-only { display: none; }
 
 /* tombol E-STOP: vernakular industri (pelat kuning, tombol jamur merah) */
 .estop {

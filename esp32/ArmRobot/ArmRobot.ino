@@ -7,7 +7,14 @@
 //    S <deg_per_tick>           batas kecepatan (1..30)         -> OK
 //    G <open> <close>           sudut gripper buka/tutup (0..180) -> OK   (tambahan)
 //    P                          ping                            -> OK
+//    T <0|1>                    matikan/nyalakan laporan status -> OK   (spec 004)
 //  Balasan: READY (sekali setelah boot), OK, ERR <pesan>
+//
+//  Laporan status (spec 004), dikirim saat berubah (paling sering 10x/detik) dan 1x/detik walau diam:
+//    T <posisi b l g> | <target b l g> | <AKTIF|TAHAN|PULANG>
+//    contoh: T 93 90 20 | 120 90 20 | AKTIF
+//  Pesan koneksi: INFO terhubung (perintah A pertama / setelah TAHAN atau PULANG),
+//                 INFO terputus  (1 detik tanpa perintah A)
 //
 //  PENTING: logika ini ditiru oleh app/link.py (VirtualESP32) untuk mode simulasi.
 //  Kalau mengubah perilaku di sini, ubah juga di sana.
@@ -41,6 +48,9 @@ static const uint32_t HOME_TIMEOUT_MS  = 10000;  // tanpa perintah A -> pulang k
 // Nilai default; dikalibrasi ulang di hardware. Ujung 0°/180° tidak pernah dikirim karena MIN/MAX_DEG.
 static const int SERVO_MIN_US[3] = {500, 500, 500};
 static const int SERVO_MAX_US[3] = {2500, 2500, 2400};
+
+static const uint32_t TELEMETRY_MIN_MS       = 100;   // laporan saat berubah: maks 10x/detik
+static const uint32_t TELEMETRY_HEARTBEAT_MS = 1000;  // laporan walau diam: 1x/detik
 // ----------------------------------------------------------------------------------
 
 enum WatchdogState { WD_ACTIVE, WD_HOLD, WD_HOME };
@@ -60,7 +70,50 @@ char lineBuf[64];
 size_t lineLen = 0;
 bool lineOverflow = false;
 
+// Laporan status (spec 004)
+bool telemetryOn = true;
+uint32_t lastReportMs = 0;
+int lastReported[7] = {-1, -1, -1, -1, -1, -1, -1};   // posisi x3, target x3, watchdog
+
 static int clampDeg(int i, int v) { return constrain(v, MIN_DEG[i], MAX_DEG[i]); }
+
+static const char* wdName(WatchdogState s) {
+  if (s == WD_ACTIVE) return "AKTIF";
+  if (s == WD_HOLD) return "TAHAN";
+  return "PULANG";
+}
+
+static void reportStatus(uint32_t now) {
+  char buf[64];
+  snprintf(buf, sizeof(buf), "T %d %d %d | %d %d %d | %s",
+           currentDeg[0], currentDeg[1], currentDeg[2],
+           targetDeg[0], targetDeg[1], targetDeg[2], wdName(wdState));
+  Serial.println(buf);
+  for (int i = 0; i < 3; i++) {
+    lastReported[i] = currentDeg[i];
+    lastReported[i + 3] = targetDeg[i];
+  }
+  lastReported[6] = (int)wdState;
+  lastReportMs = now;
+}
+
+// Kirim laporan kalau ada perubahan (paling cepat tiap 100 ms) atau sudah 1 detik sejak laporan terakhir.
+static void maybeReport(uint32_t now) {
+  if (!telemetryOn) return;
+  bool changed = lastReported[6] != (int)wdState;
+  for (int i = 0; i < 3; i++) {
+    if (lastReported[i] != currentDeg[i] || lastReported[i + 3] != targetDeg[i]) changed = true;
+  }
+  uint32_t elapsed = now - lastReportMs;
+  if ((changed && elapsed >= TELEMETRY_MIN_MS) || elapsed >= TELEMETRY_HEARTBEAT_MS) reportStatus(now);
+}
+
+static void info(const char* text) {
+  if (!telemetryOn) return;
+  char buf[48];
+  snprintf(buf, sizeof(buf), "INFO %s", text);
+  Serial.println(buf);
+}
 
 static void goHome() {
   targetDeg[0] = clampDeg(0, HOME_BASE);
@@ -94,6 +147,7 @@ static void handleLine(char* line) {
       Serial.println("ERR angka tidak valid"); return;
     }
     if (g != 0 && g != 1) { Serial.println("ERR grip harus 0 atau 1"); return; }
+    if (wdState != WD_ACTIVE) info("terhubung");          // A pertama, atau setelah TAHAN/PULANG
     targetDeg[0] = clampDeg(0, b);
     targetDeg[1] = clampDeg(1, l);
     targetDeg[2] = clampDeg(2, g ? gripCloseDeg : gripOpenDeg);
@@ -128,6 +182,14 @@ static void handleLine(char* line) {
   if (single && cmd == 'P' && n == 1) {
     Serial.println("OK"); return;
   }
+  if (single && cmd == 'T' && n == 2) {
+    int v;
+    if (!parseInt(tok[1], v)) { Serial.println("ERR angka tidak valid"); return; }
+    if (v != 0 && v != 1) { Serial.println("ERR T harus 0 atau 1"); return; }
+    telemetryOn = (v == 1);
+    if (telemetryOn) lastReportMs = millis() - TELEMETRY_HEARTBEAT_MS;   // langsung lapor lagi
+    Serial.println("OK"); return;
+  }
   Serial.println("ERR perintah tidak dikenal");
 }
 
@@ -156,6 +218,7 @@ static void servoTick(uint32_t now) {
   if (wdState == WD_ACTIVE && idle > HOLD_TIMEOUT_MS) {
     wdState = WD_HOLD;                                   // tahan posisi terakhir
     for (int i = 0; i < 3; i++) targetDeg[i] = currentDeg[i];
+    info("terputus");
   }
   if (wdState == WD_HOLD && idle > HOME_TIMEOUT_MS) {
     wdState = WD_HOME;                                   // pulang pelan ke home
@@ -187,6 +250,7 @@ void setup() {
   lastTickMs = millis();
   delay(200);
   Serial.println("READY");
+  reportStatus(millis());                                 // laporan pertama langsung setelah READY
 }
 
 void loop() {
@@ -197,4 +261,5 @@ void loop() {
     if (now - lastTickMs > 10 * TICK_MS) lastTickMs = now;  // jangan mengejar kalau tertinggal jauh
     servoTick(now);
   }
+  maybeReport(now);
 }

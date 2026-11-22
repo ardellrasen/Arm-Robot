@@ -2,7 +2,8 @@
 import pytest
 
 
-@pytest.mark.parametrize("name, mode", [("jalankan_simulasi.bat", "sim"), ("jalankan_asli.bat", "real")])
+@pytest.mark.parametrize("name, mode", [("jalankan_simulasi.bat", "sim"), ("jalankan_asli.bat", "real"),
+                                        ("jalankan_sil.bat", "sil")])
 def test_bat_files_point_to_digital_twin(repo_root, name, mode):
     bat = repo_root / name
     text = bat.read_bytes().decode("ascii")

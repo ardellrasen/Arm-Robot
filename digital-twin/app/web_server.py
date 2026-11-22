@@ -4,7 +4,10 @@
   GET  /api/config    -> geometri & rentang dari config.yaml (untuk membangun model 3D)
   GET  /events        -> Server-Sent Events, telemetri JSON ~30 Hz
   GET  /stream.mjpg   -> video kamera (MJPEG)
-  POST /api/cmd       -> {"cmd": "estop" | "calib" | "unplug" | "quit" | "mouse", ...}
+  GET  /serial        -> Server-Sent Events untuk jendela Serial monitor (spec 004):
+                         {"state": "IDLE|LIVE|ESTOP", "lines": [{"seq","t","dir","text"}, ...]}
+  POST /api/cmd       -> {"cmd": "estop" | "calib" | "unplug" | "quit" | "mouse"
+                                | "serial" (+ "line": "<perintah, maks 63 karakter ASCII>"), ...}
 
 Default hanya mendengarkan di 127.0.0.1 (tidak bisa diakses dari jaringan).
 """
@@ -26,7 +29,10 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("font/woff2", ".woff2")
 
-ALLOWED_CMDS = {"estop", "calib", "unplug", "quit", "mouse"}
+ALLOWED_CMDS = {"estop", "calib", "unplug", "quit", "mouse", "serial"}
+SERIAL_HISTORY = 500        # baris serial yang disimpan server
+SERIAL_FIRST_BATCH = 200    # baris riwayat yang dikirim saat jendela monitor dibuka
+SERIAL_LINE_MAX = 63
 
 
 class WebHub:
@@ -43,6 +49,10 @@ class WebHub:
         self.jpeg_seq = 0
         self.mjpeg_clients = 0
         self.commands: deque[dict] = deque(maxlen=200)
+        self.serial_lines: deque[dict] = deque(maxlen=SERIAL_HISTORY)
+        self.serial_seq = 0                 # seq baris serial terakhir
+        self.serial_rev = 0                 # naik setiap ada baris baru atau status berubah
+        self.robot_state = "IDLE"
         self.running = False
         self._server: ThreadingHTTPServer | None = None
 
@@ -69,6 +79,26 @@ class WebHub:
                 self.jpeg = jpg
                 self.jpeg_seq += 1
             self.cond.notify_all()
+
+    def push_serial(self, lines: list[dict], state: str) -> None:
+        """Baris serial baru (dict dari TrafficLine.to_dict) + status robot untuk jendela monitor."""
+        with self.cond:
+            changed = state != self.robot_state
+            self.robot_state = state
+            for ln in lines:
+                self.serial_lines.append(ln)
+                self.serial_seq = max(self.serial_seq, ln["seq"])
+            if lines or changed:
+                self.serial_rev += 1
+                self.cond.notify_all()
+
+    def serial_snapshot(self, after_seq: int, first: bool) -> tuple[list[dict], str, int]:
+        with self.cond:
+            if first:
+                lines = list(self.serial_lines)[-SERIAL_FIRST_BATCH:]
+            else:
+                lines = [ln for ln in self.serial_lines if ln["seq"] > after_seq]
+            return lines, self.robot_state, self.serial_rev
 
     def pop_commands(self) -> list[dict]:
         out = []
@@ -125,6 +155,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._sse()
         if path == "/stream.mjpg":
             return self._mjpeg()
+        if path == "/serial":
+            return self._serial_sse()
         if path == "/api/config":
             return self._json(self.hub.static_config)
         if path == "/":
@@ -177,6 +209,32 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 
+    def _serial_sse(self):
+        hub = self.hub
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        last_seq, rev, first = 0, -1, True
+        try:
+            self.wfile.write(b"retry: 1000\n\n")
+            while hub.running:
+                with hub.cond:
+                    hub.cond.wait_for(lambda: hub.serial_rev != rev or not hub.running, timeout=1.0)
+                lines, state, rev_new = hub.serial_snapshot(last_seq, first)
+                if rev_new == rev and not first:
+                    self.wfile.write(b": ping\n\n")
+                else:
+                    first, rev = False, rev_new
+                    if lines:
+                        last_seq = lines[-1]["seq"]
+                    data = json.dumps({"state": state, "lines": lines}, separators=(",", ":"))
+                    self.wfile.write(b"data: " + data.encode() + b"\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+
     def _mjpeg(self):
         hub = self.hub
         self.send_response(HTTPStatus.OK)
@@ -213,6 +271,11 @@ class _Handler(BaseHTTPRequestHandler):
             msg = json.loads(self.rfile.read(n) or b"{}")
             if not isinstance(msg, dict) or msg.get("cmd") not in ALLOWED_CMDS:
                 raise ValueError
+            if msg["cmd"] == "serial":
+                line = msg.get("line")
+                if (not isinstance(line, str) or not line.strip() or len(line.strip()) > SERIAL_LINE_MAX
+                        or not line.isascii()):
+                    raise ValueError
         except (ValueError, json.JSONDecodeError):
             return self._json({"ok": False}, HTTPStatus.BAD_REQUEST)
         self.hub.commands.append(msg)

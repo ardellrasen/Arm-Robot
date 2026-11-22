@@ -83,6 +83,14 @@ class Controller:
     def _grip_from_deg(self, deg: float) -> int:
         return 1 if servo_map.servo_deg_to_grip(deg, self.cfg.servos.grip) > 0.5 else 0
 
+    def _position(self) -> tuple[float, float, float]:
+        """Sudut servo dari laporan firmware; sebelum ada laporan, pakai target terakhir."""
+        pos = self.link.estimated_position()
+        if pos is not None:
+            return pos
+        g = self.cfg.servos.grip
+        return (self.target.base, self.target.lengan, g.close if self.target.grip else g.open)
+
     def step(self, feats: HandFeatures, now: float | None = None) -> Telemetry:
         now = time.monotonic() if now is None else now
         cfg, link = self.cfg, self.link
@@ -106,7 +114,7 @@ class Controller:
                 self.target, self.joint_cmd, self.filtered_xy = self.home, JointCommand(0.0, 0.0, 0), None
         elif state == State.ESTOP:
             if entered:
-                b, l, g = link.estimated_position()
+                b, l, g = self._position()
                 self.target = ServoAngles(int(round(b)), int(round(l)), self._grip_from_deg(g))
                 self.joint_cmd = JointCommand(
                     servo_map.servo_to_joint(self.target.base, cfg.servos.base),
@@ -114,7 +122,7 @@ class Controller:
                     self.target.grip)
             link.send_angles(self.target, now)   # keep-alive agar robot diam di posisi ini
 
-        b, l, g = link.estimated_position()
+        b, l, g = self._position()
         yaw = servo_map.servo_to_joint(b, cfg.servos.base)
         pitch = servo_map.servo_to_joint(l, cfg.servos.lengan)
         grip = servo_map.servo_deg_to_grip(g, cfg.servos.grip)

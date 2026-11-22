@@ -1,87 +1,11 @@
-"""Tes VirtualESP32 (tiruan firmware) dan MockLink - memastikan mode simulasi berperilaku seperti robot asli."""
-import re
-
-import pytest
-
-from app.config import Config
-from app.link import FirmwareParams, MockLink, VirtualESP32
+"""Tes LinkBase (spec 004): laporan status firmware, keep-alive, riwayat serial, perintah manual."""
 from app.servo_map import ServoAngles
 from app.state import State, StateMachine
+from tests.fakes import FakeLink
 
 
-def test_boot_and_ping():
-    d = VirtualESP32(now=0)
-    assert d.reset(0) == ["READY"]
-    assert d.handle_line("P", 0) == ["OK"]
-    assert d.position() == (90, 90, 20)
-
-
-def test_rate_limit_3_deg_per_tick():
-    d = VirtualESP32(now=0)
-    assert d.handle_line("A 120 90 0", 0) == []
-    d.advance(0.0)          # 1 tick
-    assert d.position()[0] == 93
-    d.advance(0.2)          # total 11 tick -> 90 + 33 = 123 -> dibatasi target 120
-    assert d.position()[0] == 120
-
-
-def test_clamp_in_firmware():
-    d = VirtualESP32(now=0)
-    d.handle_line("A 0 180 1", 0)
-    assert d.target == [20, 160, 80]
-
-
-def test_bad_lines_return_err():
-    d = VirtualESP32(now=0)
-    for bad in ("A 1 2", "A x 2 3", "A 90 90 5", "Z", "S 0", "G 10 999"):
-        r = d.handle_line(bad, 0)
-        assert len(r) == 1 and r[0].startswith("ERR"), bad
-
-
-def test_speed_command():
-    d = VirtualESP32(now=0)
-    assert d.handle_line("S 10", 0) == ["OK"]
-    d.handle_line("A 150 90 0", 0)
-    d.advance(0.0)
-    assert d.position()[0] == 100
-
-
-def test_watchdog_hold_then_home():
-    d = VirtualESP32(now=0)
-    d.handle_line("A 150 90 0", 0)
-    d.advance(0.2)                     # sedang bergerak
-    pos_mid = d.position()[0]
-    assert 90 < pos_mid < 150
-    d.advance(1.1)                     # > 1 s tanpa A -> tahan posisi
-    assert d.watchdog_state == "hold"
-    held = d.position()[0]
-    d.advance(5.0)
-    assert d.position()[0] == held     # tidak bergerak
-    d.advance(10.5)                    # > 10 s -> pulang pelan
-    assert d.watchdog_state == "home"
-    d.advance(30.0)
-    assert d.position() == (90, 90, 20)
-
-
-def test_home_command_is_slow():
-    d = VirtualESP32(now=0)
-    d.handle_line("A 150 90 0", 0)
-    d.advance(1.0)
-    assert d.position()[0] == 150
-    d.handle_line("H", 1.0)
-    d.advance(1.1)                     # ~5 tick @ 1 derajat (bukan 3)
-    assert 144 <= d.position()[0] <= 146
-
-
-def test_grip_angles_command():
-    d = VirtualESP32(now=0)
-    d.handle_line("A 90 90 1", 0)
-    assert d.handle_line("G 30 100", 0) == ["OK"]
-    assert d.target[2] == 100          # tetap tertutup, pakai sudut baru
-
-
-def test_mocklink_keepalive_and_change_only():
-    link = MockLink(Config())
+def test_keepalive_and_change_only():
+    link = FakeLink()
     link.update(0.0)
     a = ServoAngles(100, 90, 0)
     assert link.send_angles(a, 1.0) is True
@@ -90,27 +14,85 @@ def test_mocklink_keepalive_and_change_only():
     assert link.send_angles(ServoAngles(101, 90, 0), 1.26) is True   # berubah -> kirim
 
 
-def test_firmware_constants_match_python(sketch_dir):
-    """Konstanta di esp32/ArmRobot/ArmRobot.ino harus sama dengan FirmwareParams (simulasi)."""
-    src = (sketch_dir / "ArmRobot.ino").read_text()
-    p = FirmwareParams()
+def test_setup_sent_after_ready():
+    link = FakeLink()
+    link.update(0.0)
+    assert link.sent[:2] == ["S 3", "G 20 80"]
+    link.sent.clear()
+    link.feed("READY")                             # ESP32 reboot -> setup dikirim ulang
+    link.update(1.0)
+    assert link.sent == ["S 3", "G 20 80"]
 
-    def num(name):
-        return int(re.search(rf"{name}\s*=\s*(\d+)", src).group(1))
 
-    def arr(name):
-        return tuple(int(v) for v in re.search(rf"{name}\[3\]\s*=\s*\{{([^}}]*)\}}", src).group(1).split(","))
+def test_position_comes_from_firmware_report():
+    link = FakeLink(echo_position=False)
+    link.update(0.0)
+    assert link.estimated_position() is None       # belum ada laporan
+    link.feed("T 93 87 20 | 120 60 80 | AKTIF")
+    link.update(0.1)
+    assert link.estimated_position() == (93, 87, 20)
+    assert link.last_status.target == (120, 60, 80) and link.last_status.state == "AKTIF"
 
-    assert arr("MIN_DEG") == p.min_deg
-    assert arr("MAX_DEG") == p.max_deg
-    assert (num("HOME_BASE"), num("HOME_LENGAN")) == p.home
-    assert (num("gripOpenDeg"), num("gripCloseDeg")) == (p.grip_open, p.grip_close)
-    assert num("DEFAULT_MAX_STEP") == p.max_step
-    assert num("HOME_STEP") == p.home_step
-    assert num("HOLD_TIMEOUT_MS") == p.hold_timeout_ms
-    assert num("HOME_TIMEOUT_MS") == p.home_timeout_ms
-    assert arr("SERVO_MIN_US") == p.servo_min_us     # pulsa per servo {base, lengan, gripper}
-    assert arr("SERVO_MAX_US") == p.servo_max_us
+
+def test_stale_reports_mean_disconnected():
+    link = FakeLink(echo_position=False)
+    link.feed("T 90 90 20 | 90 90 20 | PULANG")
+    link.update(10.0)
+    assert link.status_stale(10.5) is False
+    assert link.status_stale(11.9) is False
+    assert link.status_stale(12.5) is True         # > 2 s tanpa laporan
+
+
+def test_firmware_without_reports_is_never_stale():
+    link = FakeLink(echo_position=False)
+    link.update(0.0)
+    assert link.status_stale(100.0) is False       # firmware lama tanpa laporan T
+
+
+def test_t0_disables_stale_check():
+    link = FakeLink(echo_position=False)
+    link.feed("T 90 90 20 | 90 90 20 | PULANG")
+    link.update(10.0)
+    assert link.send_manual("T 0", 10.5)
+    assert link.status_stale(30.0) is False        # laporan sengaja dimatikan
+    assert link.send_manual("t 1", 31.0)
+    assert link.status_stale(32.0) is False        # beri waktu laporan pertama datang
+    assert link.status_stale(33.5) is True
+
+
+def test_traffic_has_everything_log_stays_short():
+    link = FakeLink()
+    link.update(0.0)
+    link.send_angles(ServoAngles(120, 60, 1), 0.5)
+    link.feed("INFO terhubung")
+    link.update(0.6)
+    texts = [(t.direction, t.text) for t in link.traffic]
+    assert ("tx", "A 120 60 1") in texts
+    assert ("rx", "INFO terhubung") in texts
+    assert any(d == "rx" and t.startswith("T ") for d, t in texts)
+    assert not any("A 120" in ln or ln.startswith("< T ") for ln in link.log)   # log tanpa A dan T
+    assert "< INFO terhubung" in link.log
+    assert "INFO terhubung" not in link.replies
+    seqs = [t.seq for t in link.traffic]
+    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+    assert [t.seq for t in link.traffic_since(seqs[-2])] == [seqs[-1]]
+
+
+def test_send_manual_validates_line():
+    link = FakeLink()
+    link.update(0.0)
+    assert link.send_manual("  P  ")
+    assert link.sent[-1] == "P"
+    assert not link.send_manual("")
+    assert not link.send_manual("A " + "9" * 70)
+    assert not link.send_manual("A 9é 9 0")
+    assert link.traffic[-1].direction == "sys"
+
+
+def test_send_manual_fails_when_not_connected():
+    link = FakeLink(ready=False)
+    assert not link.send_manual("P")
+    assert link.traffic[-1].direction == "sys" and "gagal" in link.traffic[-1].text
 
 
 def test_state_machine():

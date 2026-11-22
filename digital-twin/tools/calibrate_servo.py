@@ -94,9 +94,10 @@ class Calibrator:
         print(f"  lengan: {c['lengan']}")
         print(f"  grip  : {c['grip']}")
         print(f"  status: {self.link.status_text}")
-        if self.link.mode_name == "SIMULASI":
-            b, l, g = self.link.estimated_position()
-            print(f"  (simulasi) posisi servo: base={b:.0f} lengan={l:.0f} grip={g:.0f}")
+        st = self.link.last_status
+        if st is not None:          # laporan firmware (spec 004), berlaku di semua mode
+            b, l, g = st.pos
+            print(f"  posisi servo (laporan firmware): base={b} lengan={l} grip={g}  [{st.state}]")
 
     def command(self, line: str) -> bool:
         parts = line.split()
@@ -160,7 +161,11 @@ def main():
     p.add_argument("--mock", action="store_true")
     a = p.parse_args()
     cfg = load_config()
-    link = make_link(cfg, a.mock, a.port)
+    try:
+        link = make_link(cfg, "sim" if a.mock else "real", a.port)
+    except Exception as e:          # mis. --mock tanpa g++ (SIL tidak tersedia)
+        print(f"[ERROR] {e}")
+        return
     print(__doc__)
     print("Menunggu koneksi...")
     t0 = time.monotonic()

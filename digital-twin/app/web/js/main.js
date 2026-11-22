@@ -4,6 +4,7 @@
 // =========================================================================
 import { DigitalTwin } from "./twin.js";
 import { CameraOverlay, JointRow, GripRow, HistoryChart, EventLog, fmt } from "./hud.js";
+import { modeText } from "./mode_text.js";
 
 const $ = (id) => document.getElementById(id);
 const body = document.body;
@@ -30,7 +31,12 @@ async function boot() {
   }
   body.classList.remove("no-server");
   body.dataset.mode = cfg.mode;
-  $("modeChip").textContent = cfg.mode === "ASLI" ? "Robot asli" : "Simulasi";
+  $("modeChip").textContent = modeText(cfg.mode).chip;
+  // Serial monitor di jendela terpisah (spec 004), bukan di halaman utama
+  $("serialBtn").addEventListener("click", () => {
+    const w = window.open("monitor.html", "serial-monitor", "width=1000,height=700");
+    if (w) w.focus();
+  });
 
   const twin = new DigitalTwin($("twinCanvas"), cfg);
   const cam = new CameraOverlay(cfg, (m) => post("mouse", m));
@@ -102,17 +108,17 @@ async function boot() {
       log.add(`Status: ${STATE_LABEL[t.state].toLowerCase()}`, stopped ? "err" : t.state === "LIVE" ? "ok" : "");
     }
     $("stateMsg").textContent = !t.link.ok
-      ? (t.mode === "ASLI" ? "Robot belum tersambung. Periksa kabel USB ke ESP32." : "Kabel virtual dicabut. Tekan U untuk menyambung lagi.")
+      ? modeText(t.mode).offline
       : STATE_MSG[t.state];
 
     body.classList.toggle("offline", !t.link.ok);
     body.dataset.grip = t.jt.grip;
     $("linkChip").classList.toggle("bad", !t.link.ok);
-    $("linkText").textContent = t.link.ok ? (t.mode === "ASLI" ? "Tersambung" : "Virtual") : "Terputus";
+    $("linkText").textContent = t.link.ok ? modeText(t.mode).link : "Terputus";
     $("linkChip").title = t.link.text;
     if (last && last.link.ok !== t.link.ok) log.add(t.link.ok ? `Tersambung: ${t.link.text}` : `Terputus: ${t.link.text}`, t.link.ok ? "ok" : "warn");
     $("twinSub").textContent = t.link.ok
-      ? (t.mode === "ASLI" ? "Model mengikuti robot fisik" : "Model mengikuti robot virtual")
+      ? modeText(t.mode).follow
       : "Menunggu robot tersambung";
     $("fpsVal").textContent = t.fps.toFixed(0);
     $("srcName").textContent = t.source;

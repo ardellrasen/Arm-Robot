@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-DOCS = ["README.md", "CLAUDE.md", "specs/README.md", "specs/000-baseline/spec.md"]
+DOCS = ["README.md", "CLAUDE.md", "SYSTEM_OVERVIEW.md", "specs/README.md", "specs/000-baseline/spec.md"]
 STALE = ["PANDUAN", "firmware/", "platformio", "pio run", "MG90S"]   # MG90S: diganti MG996R (spec 002)
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 

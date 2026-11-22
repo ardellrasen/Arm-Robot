@@ -4,7 +4,7 @@
 # =====================================================================
 
 serial:
-  port: "COM5"            # Windows: COMx, Linux: /dev/ttyUSB0, macOS: /dev/cu.usbserial-xxx
+  port: "auto"            # auto = cari ESP32 sendiri (CP2102/CH340/CH9102), atau mis. "COM5"
   baud: 115200
   mock: true              # true = MODE SIMULASI (tanpa ESP32), false = MODE ASLI (serial)
   speed_deg_per_tick: 3   # batas kecepatan di firmware (derajat per tick 20 ms), dikirim saat connect

@@ -47,9 +47,13 @@ Aturan di bawah ini **mengalahkan** konvensi default skill tersebut kalau keduan
      terpasang, **tanpa paket npm baru**). `tests/test_js.py` menjalankannya dari pytest.
      `digital-twin/package.json` hanya penanda modul ES; jangan tambah dependensi di sana.
      Tampilan dicek di browser (1920×1080 dan 1366×768).
-   - Firmware C++ → perubahan perilaku dicerminkan di `VirtualESP32` (`app/link.py`) dan dites
-     dengan pytest. Konstanta dijaga oleh `test_firmware_constants_match_python`, dan sketch
-     dikompilasi oleh `test_esp32_sketch_compiles` (Arduino CLI).
+   - Firmware C++ → tulis skenario di `tests/test_sil_firmware.py` (firmware **asli** lewat SIL,
+     jam manual `#ADV <ms>`; `SilRun.replies` / `.telemetry` / `.info` memisahkan balasan dari
+     laporan `T`/`INFO`). Sketch dikompilasi oleh `test_esp32_sketch_compiles` (Arduino CLI).
+     Kalau firmware sengaja diubah, perbarui `FIRMWARE_SHA256` di `tests/test_sil_build.py`.
+     Tidak ada lagi tiruan firmware dalam Python (`VirtualESP32` dihapus di spec 004).
+   - Tes controller/web/link tanpa hardware memakai `tests/fakes.py::FakeLink` (bukan tiruan
+     firmware: posisi = target, baris masuk diatur tes).
    - Kode tanpa tes tidak dianggap selesai. Satu task = kode + tes + `pytest` hijau.
 6. **Implementasi bertahap:** kerjakan satu task dari `tasks.md`, verifikasi, centang, lalu
    lanjut. Ide baru yang muncul di tengah jalan dicatat di "Di luar cakupan" pada spec, bukan
@@ -69,9 +73,10 @@ py -3.11 -m venv .venv && .venv\Scripts\python -m pip install -r requirements.tx
 .venv\Scripts\python -m pytest -q -k "not compiles"                 # tes cepat tanpa kompilasi ESP32
 node --test "tests/js/*.test.mjs"                                   # tes JS saja (pytest juga menjalankannya)
 .venv\Scripts\python -m app.main --mode sim --demo                  # simulasi, tangan virtual otomatis
+.venv\Scripts\python -m app.main --mode sil --demo                  # firmware ESP32 asli di laptop (butuh g++)
 .venv\Scripts\python -m app.main --mode sim --mouse                 # simulasi, mouse = tangan
 .venv\Scripts\python -m app.main --mode sim                         # simulasi + webcam
-.venv\Scripts\python -m app.main --mode real --port COM5            # robot asli
+.venv\Scripts\python -m app.main --mode real                        # robot asli (port otomatis, atau --port COM5)
 .venv\Scripts\python -m app.main --ui opencv --no-window --frames 60 --snapshot out.png   # cek UI lama tanpa jendela
 .venv\Scripts\python tools\serial_console.py --mock                 # console protokol (tanpa hardware)
 .venv\Scripts\python tools\calibrate_servo.py --mock                # latihan kalibrasi
@@ -84,8 +89,13 @@ arduino-cli compile esp32/ArmRobot                                  # build pert
 arduino-cli upload -p COM5 esp32/ArmRobot                           # upload ke ESP32 fisik
 ```
 
-Shortcut di root: `jalankan_simulasi.bat` / `jalankan_asli.bat` (masuk ke `digital-twin/`, argumen
-tambahan diteruskan).
+Shortcut di root: `jalankan_simulasi.bat` / `jalankan_sil.bat` / `jalankan_asli.bat` (masuk ke
+`digital-twin/`, argumen tambahan diteruskan).
+
+SIL (spec 003): g++ dari WinLibs (`winget install --id BrechtSanders.WinLibs.POSIX.UCRT --exact`).
+`app/sil.py` mencari g++ di PATH lalu di folder paket WinGet, dan membangun
+`digital-twin/build/sil/arm_robot_sil.exe` dari `ArmRobot.ino` + `digital-twin/sil/` hanya kalau
+sumbernya berubah. Program SIL: `--clock real` (dipakai `SilLink`) atau `--clock manual` (tes).
 
 Untuk menguji UI web tanpa membuka browser otomatis, pakai `--no-browser`. Saat menguji, pakai
 `--web-port 8766`, karena pengguna sering sedang menjalankan aplikasinya sendiri di port 8765.
@@ -98,15 +108,26 @@ sources.py (Camera/Video/Mouse) → tracker.py (MediaPipe → HandFeatures)
   → controller.py (filter → mapping → state machine → servo_map → link) → Telemetry
   → web_server.py (SSE /events, MJPEG /stream.mjpg, POST /api/cmd) → app/web/ (Three.js)
   → atau ui.py (jendela OpenCV lama, --ui opencv)
-link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnect)
+link.py: SilLink (mode sim/sil: firmware asli di laptop) | SerialLink (pyserial, auto-reconnect, port otomatis)
+         → laporan T firmware (telemetry.py) → posisi model 3D; semua baris → LinkBase.traffic → /serial
 ```
 
 - **Logika pure, punya unit test:** `kinematics.py`, `mapping.py`, `servo_map.py`, `filters.py`, `state.py`.
 - **`controller.py`** berisi seluruh logika per frame dan tidak tergantung UI. Kedua UI hanya memanggil
   `Controller.step()`. Jangan memindahkan logika kontrol ke `main.py` atau ke JavaScript.
-- **`link.py` → `VirtualESP32`** adalah tiruan firmware dalam Python: parsing, clamp, rate limit 50 Hz,
-  watchdog 1 s / 10 s. Kelas ini dipakai sebagai perangkat di mode simulasi, dan sebagai "bayangan"
-  di mode asli untuk memperkirakan posisi servo (ESP32 tidak mengirim balik posisi).
+- **Laporan status firmware (spec 004):** `T <posisi> | <target> | AKTIF|TAHAN|PULANG` (saat berubah
+  maks 10×/detik + 1×/detik), `INFO terhubung/terputus`, `T 0/1`. `app/telemetry.py` memparse;
+  `LinkBase.last_status` menyimpan laporan terakhir dan `estimated_position()` memakainya (None
+  sebelum ada laporan → controller memakai target). Laporan basi > 2 s → terputus.
+- **`LinkBase.traffic`**: 500 baris terakhir (tx/rx/sys) untuk jendela Serial monitor
+  (`/serial` SSE, `monitor.html`). Perintah manual (`cmd: "serial"`) hanya dikirim saat IDLE/ESTOP
+  (`main.handle_manual_serial`).
+- **`ports.py`**: `serial.port: auto` → cari ESP32 dari VID:PID chip USB (CP2102/CH340/CH9102).
+- **`link.py` → `SilLink`** menjalankan program SIL sebagai proses anak (stdin/stdout = serial).
+  Dipakai mode `sim` (dengan cabut kabel virtual `U`) dan `sil`. Laporan `POS` di stderr hanya
+  untuk tes SIL.
+- **`digital-twin/sil/`**: `Arduino.h`/`ESP32Servo.h` tiruan + `sil_main.cpp` yang meng-`#include`
+  `ArmRobot.ino` apa adanya. Kalau firmware memakai API Arduino baru, tambahkan tiruannya di sini.
 - **`app/web/`** sepenuhnya offline. Three.js r160 dan font IBM Plex ada di `vendor/` dan `fonts/`,
   dimuat lewat importmap tanpa bundler. Jangan menambah CDN.
 - **`twin.js`** membangun model 3D secara prosedural dari `geometry.L` / `H0`, bukan dari file CAD.
@@ -122,12 +143,13 @@ link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnec
 3. **E-STOP terkunci (latched):** robot diam sampai Space atau tombol ditekan lagi, lalu masuk IDLE.
    Di spesifikasi asli E-STOP langsung ke IDLE, padahal IDLE langsung berubah ke LIVE begitu ada
    tangan, jadi tombol darurat tidak akan berguna.
-4. **Mode dipilih dengan `--mode sim|real`** (`--mock` = alias sim), dengan default dari
+4. **Mode dipilih dengan `--mode sim|sil|real`** (`--mock` = alias sim), dengan default dari
    `serial.mock` (saat ini `true`). Sumber input tambahan: `--mouse` dan `--demo`.
 5. **OpenCV:** pakai `opencv-contrib-python` (bawaan MediaPipe), jangan pasang `opencv-python`
    juga karena keduanya bentrok. MediaPipe di-pin di 0.10.21 karena versi baru menghapus `mp.solutions`.
 6. **Server web memakai socket eksklusif** (`SO_EXCLUSIVEADDRUSE` di Windows), supaya instance kedua
    gagal dengan pesan jelas, bukan diam-diam ikut memakai port yang sama.
+7. **Protokol tambahan `T 0/1` + laporan `T`/`INFO`** (spec 004) dan **port otomatis** (`serial.port: auto`).
 
 ## Aturan yang wajib dijaga
 
@@ -135,9 +157,12 @@ link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnec
 - **Parameter fisik hanya lewat `config/config.yaml`.** Setiap kunci baru harus ditambahkan juga
   ke dataclass dan `validate()` di `app/config.py`, karena kunci yang tidak dikenal akan ditolak.
 - **Clamp dua kali:** di Python (`servos.*.min/max`) **dan** di firmware (`MIN_DEG/MAX_DEG`).
-- **Firmware ↔ simulasi harus sinkron.** Kalau `esp32/ArmRobot/ArmRobot.ino` diubah (konstanta atau
-  perilaku), ubah juga `FirmwareParams` / `VirtualESP32` di `app/link.py`.
-  `tests/test_link.py::test_firmware_constants_match_python` akan gagal kalau konstantanya berbeda.
+- **Firmware = satu-satunya sumber perilaku.** Simulasi menjalankan firmware asli (SIL), jadi tidak
+  ada tiruan Python yang perlu disinkronkan. Kalau firmware memakai API Arduino baru, tambahkan
+  tiruannya di `digital-twin/sil/include/`. Format laporan `T` dipakai aplikasi: kalau diubah,
+  ubah juga `app/telemetry.py`.
+- **SIL tidak mengubah firmware.** Jangan menyalin isi `.ino` ke file lain, dan jangan memasukkan
+  `digital-twin/build/` ke git.
 - **Semua fitur harus bisa dijalankan tanpa hardware** (`--mode sim`) dan dengan `--video <file>`.
 - **Bahasa:** komentar dan teks UI dalam Bahasa Indonesia. Nama variabel dan fungsi dalam Inggris.
 - **Dependensi:** jangan tambah yang berat (ROS, PyTorch, framework web) tanpa bertanya.
@@ -156,7 +181,9 @@ link.py: MockLink (VirtualESP32) | SerialLink (pyserial + thread + auto-reconnec
   `esp32/wiring.svg`, BOM di baseline §2. `L`/`H0` di config masih perkiraan (15 / 10 cm).
 - Logika JS UI selain `robot_dims.js` belum punya tes otomatis (utang tes; harus lewat spec sendiri).
 - Firmware berhasil dikompilasi dengan Arduino CLI (flash 21%, RAM 6%), tetapi belum pernah
-  diunggah ke ESP32 fisik.
+  diunggah ke ESP32 fisik. Perilakunya sudah dites lewat SIL (spec 003), termasuk waving 2 Hz.
+- Spec 004 (telemetry + jendela Serial monitor + port otomatis) selesai; `VirtualESP32` dihapus.
+  Spec berikutnya: 005 diagnostik (angka real-time di UI).
 - M7 (record & playback) belum dikerjakan. Ini opsional, jadi kerjakan hanya kalau diminta.
   `recording.*` di config sudah disiapkan.
 - Belum diputuskan: ukuran final `L`/`H0` dan bentuk gripper, serta rentang sudut aman secara mekanik.

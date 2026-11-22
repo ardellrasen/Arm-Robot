@@ -1,149 +1,38 @@
 """Komunikasi laptop <-> ESP32.
 
-- `VirtualESP32` : tiruan firmware di Python (protokol, rate limiter 50 Hz, watchdog, clamp).
-                   Logikanya HARUS sama dengan esp32/ArmRobot/ArmRobot.ino.
-- `MockLink`     : MODE SIMULASI. Perintah dikirim ke VirtualESP32, tanpa hardware.
-- `SerialLink`   : MODE ASLI. pyserial, non-blocking, auto-reconnect. Menyimpan VirtualESP32
-                   sebagai "bayangan" untuk memperkirakan posisi servo sebenarnya di UI.
+- `SerialLink` : MODE ASLI. pyserial, non-blocking, auto-reconnect, port otomatis (`serial.port: auto`).
+- `SilLink`    : MODE SIMULASI dan SIL. Firmware ASLI (ArmRobot.ino) dijalankan di laptop lewat
+                 program SIL (app/sil.py, butuh g++). Protokolnya sama persis dengan USB serial.
 
-Kedua link punya antarmuka yang sama, jadi sisa aplikasi tidak peduli mode mana yang dipakai.
+Posisi servo yang ditampilkan berasal dari laporan status firmware (spec 004):
+    T <posisi b l g> | <target b l g> | <AKTIF|TAHAN|PULANG>
+Semua baris keluar/masuk dicatat di `traffic` untuk jendela Serial monitor.
 """
 from __future__ import annotations
 
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from .config import Config
 from .servo_map import ServoAngles
+from .telemetry import FirmwareStatus, is_info, parse_telemetry
 
-TICK_S = 0.020  # 50 Hz, sama dengan firmware
-
-
-@dataclass
-class FirmwareParams:
-    """Konstanta firmware (salinan dari bagian atas esp32/ArmRobot/ArmRobot.ino)."""
-    min_deg: tuple = (20, 30, 0)        # base, lengan, gripper
-    max_deg: tuple = (160, 160, 180)
-    home: tuple = (90, 90)              # base, lengan
-    grip_open: int = 20
-    grip_close: int = 80
-    max_step: int = 3                   # derajat per tick
-    home_step: int = 1                  # derajat per tick saat pulang ke home
-    # lebar pulsa per servo (base, lengan MG996R, gripper SG90). Tidak disimulasikan (hanya derajat),
-    # tetapi dijaga sinkron dengan firmware oleh test_firmware_constants_match_python.
-    servo_min_us: tuple = (500, 500, 500)
-    servo_max_us: tuple = (2500, 2500, 2400)
-    hold_timeout_ms: int = 1000
-    home_timeout_ms: int = 10000
+STATUS_STALE_S = 2.0      # laporan T tidak datang lebih dari ini -> dianggap terputus
+TRAFFIC_MAX = 500         # baris serial yang disimpan untuk jendela Serial monitor
+MANUAL_LINE_MAX = 63      # sama dengan batas baris firmware
 
 
-def _parse_int(tok: str) -> int:
-    v = int(tok)  # ValueError kalau bukan bilangan bulat
-    return v
+@dataclass(frozen=True)
+class TrafficLine:
+    seq: int
+    wall: float        # time.time()
+    direction: str     # "tx" (laptop -> ESP32), "rx" (ESP32 -> laptop), "sys" (catatan aplikasi)
+    text: str
 
-
-class VirtualESP32:
-    """Tiruan perilaku firmware. Waktu dimajukan lewat advance(now)."""
-
-    def __init__(self, params: FirmwareParams | None = None, now: float | None = None):
-        self.p = params or FirmwareParams()
-        self.reset(now)
-
-    # --- siklus hidup -------------------------------------------------------
-    def reset(self, now: float | None = None) -> list[str]:
-        now = time.monotonic() if now is None else now
-        p = self.p
-        self.grip_open, self.grip_close = p.grip_open, p.grip_close
-        self.max_step = p.max_step
-        self.current = [float(p.home[0]), float(p.home[1]), float(self.grip_open)]
-        self.target = list(self.current)
-        self.step = self.max_step
-        self.last_a_time = now
-        self.watchdog_state = "home"     # "active" | "hold" | "home"
-        self._next_tick = now
-        return ["READY"]
-
-    def _clamp(self, i: int, v: float) -> float:
-        return float(min(max(v, self.p.min_deg[i]), self.p.max_deg[i]))
-
-    def _go_home(self) -> None:
-        self.target = [self._clamp(0, self.p.home[0]), self._clamp(1, self.p.home[1]),
-                       self._clamp(2, self.grip_open)]
-        self.step = self.p.home_step
-
-    # --- protokol -----------------------------------------------------------
-    def handle_line(self, line: str, now: float | None = None) -> list[str]:
-        now = time.monotonic() if now is None else now
-        parts = line.strip().split()
-        if not parts:
-            return []
-        cmd, args = parts[0].upper(), parts[1:]
-        try:
-            if cmd == "A" and len(args) == 3:
-                b, l, g = (_parse_int(a) for a in args)
-                if g not in (0, 1):
-                    return ["ERR grip harus 0 atau 1"]
-                self.target = [self._clamp(0, b), self._clamp(1, l),
-                               self._clamp(2, self.grip_close if g else self.grip_open)]
-                self.step = self.max_step
-                self.last_a_time = now
-                self.watchdog_state = "active"
-                return []
-            if cmd == "H" and not args:
-                self._go_home()
-                self.watchdog_state = "home"
-                return ["OK"]
-            if cmd == "S" and len(args) == 1:
-                v = _parse_int(args[0])
-                if not 1 <= v <= 30:
-                    return ["ERR S harus 1..30"]
-                self.max_step = v
-                if self.watchdog_state == "active":
-                    self.step = v
-                return ["OK"]
-            if cmd == "G" and len(args) == 2:
-                o, c = (_parse_int(a) for a in args)
-                if not (0 <= o <= 180 and 0 <= c <= 180):
-                    return ["ERR G harus 0..180"]
-                was_closed = abs(self.target[2] - self.grip_close) < abs(self.target[2] - self.grip_open)
-                self.grip_open, self.grip_close = o, c
-                self.target[2] = self._clamp(2, c if was_closed else o)
-                return ["OK"]
-            if cmd == "P" and not args:
-                return ["OK"]
-        except ValueError:
-            return ["ERR angka tidak valid"]
-        return [f"ERR perintah tidak dikenal: {line.strip()[:20]}"]
-
-    # --- loop 50 Hz ---------------------------------------------------------
-    def _tick(self, now: float) -> None:
-        idle_ms = (now - self.last_a_time) * 1000.0
-        if self.watchdog_state == "active" and idle_ms > self.p.hold_timeout_ms:
-            self.watchdog_state = "hold"
-            self.target = list(self.current)          # tahan posisi terakhir
-        if self.watchdog_state == "hold" and idle_ms > self.p.home_timeout_ms:
-            self.watchdog_state = "home"
-            self._go_home()                           # pulang pelan ke home
-        for i in range(3):
-            d = self.target[i] - self.current[i]
-            if abs(d) <= self.step:
-                self.current[i] = self.target[i]
-            else:
-                self.current[i] += self.step if d > 0 else -self.step
-
-    def advance(self, now: float) -> None:
-        # batasi agar tidak "mengejar" terlalu banyak tick setelah jeda panjang
-        if now - self._next_tick > 2.0:
-            self._next_tick = now - 2.0
-        while self._next_tick <= now:
-            self._tick(self._next_tick)
-            self._next_tick += TICK_S
-
-    def position(self) -> tuple[float, float, float]:
-        """(base_deg, lengan_deg, gripper_deg) saat ini."""
-        return tuple(self.current)  # type: ignore[return-value]
+    def to_dict(self) -> dict:
+        return {"seq": self.seq, "t": self.wall, "dir": self.direction, "text": self.text}
 
 
 # =============================================================================
@@ -152,23 +41,39 @@ class LinkBase:
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.shadow = VirtualESP32(FirmwareParams())
         self.keepalive_s = cfg.serial.keepalive_ms / 1000.0
         self.last_sent: ServoAngles | None = None
         self.last_sent_t = 0.0
-        self.log: deque[str] = deque(maxlen=10)   # riwayat perintah/balasan untuk UI
+        self.log: deque[str] = deque(maxlen=10)   # riwayat ringkas untuk panel Log halaman utama
         self.replies: deque[str] = deque(maxlen=50)
+        self.traffic: deque[TrafficLine] = deque(maxlen=TRAFFIC_MAX)
+        self._traffic_lock = threading.Lock()
+        self._seq = 0
         self._needs_setup = True
+        self.last_status: FirmwareStatus | None = None   # laporan T terakhir dari firmware
+        self.last_status_t = 0.0
+        self.telemetry_on = True                          # False setelah `T 0` dikirim manual
 
-    # --- API publik ---------------------------------------------------------
+    # --- status -------------------------------------------------------------
+    def _link_up(self) -> bool:
+        raise NotImplementedError
+
     @property
     def connected(self) -> bool:
-        raise NotImplementedError
+        return self._link_up() and not self.status_stale()
+
+    def status_stale(self, now: float | None = None) -> bool:
+        """True kalau firmware pernah melapor tapi sudah > 2 s diam (dan laporan tidak dimatikan)."""
+        if not self.telemetry_on or self.last_status is None:
+            return False
+        now = time.monotonic() if now is None else now
+        return now - self.last_status_t > STATUS_STALE_S
 
     @property
     def status_text(self) -> str:
         raise NotImplementedError
 
+    # --- perintah -----------------------------------------------------------
     def send_angles(self, a: ServoAngles, now: float | None = None) -> bool:
         """Kirim `A ...` hanya kalau berubah atau sudah lewat keep-alive."""
         now = time.monotonic() if now is None else now
@@ -192,40 +97,74 @@ class LinkBase:
     def ping(self) -> None:
         self._send("P")
 
+    def send_manual(self, line: str, now: float | None = None) -> bool:
+        """Kirim satu baris apa adanya (jendela Serial monitor)."""
+        now = time.monotonic() if now is None else now
+        line = line.strip()
+        if not line or len(line) > MANUAL_LINE_MAX or not line.isascii():
+            self.record("sys", f"ditolak: baris kosong, bukan ASCII, atau > {MANUAL_LINE_MAX} karakter")
+            return False
+        ok = self._send(line, now)
+        if ok:
+            parts = line.upper().split()
+            if parts == ["T", "0"]:
+                self.telemetry_on = False
+            elif parts == ["T", "1"]:
+                self.telemetry_on = True
+                self.last_status_t = now      # beri waktu laporan pertama datang
+        else:
+            self.record("sys", "gagal kirim: ESP32 belum tersambung")
+        return ok
+
     def update(self, now: float | None = None) -> None:
-        """Panggil tiap frame: majukan simulasi, baca balasan, kirim setup setelah READY."""
+        """Panggil tiap frame: baca balasan, kirim setup setelah READY."""
         now = time.monotonic() if now is None else now
         self._update_io(now)
-        self.shadow.advance(now)
-        if self._needs_setup and self.connected:
+        if self._needs_setup and self._link_up():
             self._needs_setup = False
             self.set_speed(self.cfg.serial.speed_deg_per_tick)
             g = self.cfg.servos.grip
             self.set_grip_angles(g.open, g.close)
 
-    def estimated_position(self) -> tuple[float, float, float]:
-        """Perkiraan sudut servo (base, lengan, gripper_deg) sebenarnya saat ini."""
-        return self.shadow.position()
+    def estimated_position(self) -> tuple[float, float, float] | None:
+        """Sudut servo (base, lengan, grip derajat) dari laporan firmware terakhir, atau None."""
+        return self.last_status.pos if self.last_status else None
 
     def close(self) -> None:
         pass
+
+    # --- riwayat serial -----------------------------------------------------
+    def record(self, direction: str, text: str) -> None:
+        with self._traffic_lock:
+            self._seq += 1
+            self.traffic.append(TrafficLine(self._seq, time.time(), direction, text))
+
+    def traffic_since(self, seq: int) -> list[TrafficLine]:
+        with self._traffic_lock:
+            return [t for t in self.traffic if t.seq > seq]
 
     # --- internal -----------------------------------------------------------
     def _send(self, line: str, now: float | None = None) -> bool:
         now = time.monotonic() if now is None else now
         if not self._write_line(line, now):
             return False
-        self.shadow.handle_line(line, now)
+        self.record("tx", line)
         if not line.startswith("A"):
             self.log.append(f"> {line}")
         return True
 
     def _on_reply(self, line: str, now: float) -> None:
-        self.replies.append(line)
+        self.record("rx", line)
+        status = parse_telemetry(line)
+        if status is not None:
+            # laporan status firmware: disimpan, tidak membanjiri log/balasan
+            self.last_status, self.last_status_t = status, now
+            return
+        if not is_info(line):
+            self.replies.append(line)
         self.log.append(f"< {line}")
         if line == "READY":
-            # ESP32 (re)boot: posisi kembali ke home, kirim ulang setup
-            self.shadow.reset(now)
+            # ESP32 (re)boot: kirim ulang setup
             self.last_sent = None
             self._needs_setup = True
 
@@ -237,107 +176,71 @@ class LinkBase:
 
 
 # =============================================================================
-class MockLink(LinkBase):
-    """MODE SIMULASI: tidak ada hardware, ESP32 ditiru oleh VirtualESP32."""
-    mode_name = "SIMULASI"
-
-    def __init__(self, cfg: Config, verbose: bool = False):
-        super().__init__(cfg)
-        self.verbose = verbose
-        self.device = self.shadow           # di simulasi, bayangan = perangkatnya sendiri
-        self._pending: deque[str] = deque()
-        self._plugged = True
-        self._pending.extend(self.device.reset())
-
-    @property
-    def connected(self) -> bool:
-        return self._plugged
-
-    @property
-    def status_text(self) -> str:
-        return "SIMULASI (tanpa ESP32)" if self._plugged else "SIMULASI: kabel 'dicabut'"
-
-    def toggle_unplug(self) -> None:
-        """Untuk menguji auto-reconnect di simulasi."""
-        self._plugged = not self._plugged
-        if self._plugged:
-            self._pending.extend(self.device.reset())
-
-    def _write_line(self, line: str, now: float) -> bool:
-        return self._plugged
-
-    def _send(self, line: str, now: float | None = None) -> bool:
-        # Di simulasi, "perangkat" = shadow; balasannya diantrikan seperti datang dari serial.
-        now = time.monotonic() if now is None else now
-        if not self._plugged:
-            return False
-        if self.verbose:
-            print(f"[SIM] > {line}")
-        self.device.advance(now)
-        self._pending.extend(self.device.handle_line(line, now))
-        if not line.startswith("A"):
-            self.log.append(f"> {line}")
-        return True
-
-    def _update_io(self, now: float) -> None:
-        while self._pending:
-            r = self._pending.popleft()
-            if self.verbose:
-                print(f"[SIM] < {r}")
-            if r == "READY":
-                # device sudah di-reset oleh reset(); jangan reset lagi di sini
-                self.replies.append(r)
-                self.log.append("< READY")
-                self.last_sent = None
-                self._needs_setup = True
-            else:
-                self._on_reply(r, now)
-
-
-# =============================================================================
 class SerialLink(LinkBase):
-    """MODE ASLI: USB serial ke ESP32, dengan thread baca + auto-reconnect."""
+    """MODE ASLI: USB serial ke ESP32, dengan thread baca + auto-reconnect + port otomatis."""
     mode_name = "ASLI"
 
     def __init__(self, cfg: Config, port: str | None = None):
         super().__init__(cfg)
-        import serial  # pyserial, di-import di sini agar mode simulasi tidak bergantung padanya
+        import serial  # pyserial, di-import di sini agar mode lain tidak bergantung padanya
         self._serial_mod = serial
-        self.port = port or cfg.serial.port
+        self.port_setting = port or cfg.serial.port
+        self.auto_port = self.port_setting.strip().lower() == "auto"
+        self.port = "" if self.auto_port else self.port_setting
         self.baud = cfg.serial.baud
         self._ser = None
         self._lock = threading.Lock()
         self._inbox: deque[str] = deque()
         self._ready = False
         self._last_error = ""
+        self._last_candidates: tuple = ()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="SerialLink", daemon=True)
         self._thread.start()
 
-    @property
-    def connected(self) -> bool:
+    def _link_up(self) -> bool:
         return self._ser is not None and self._ready
 
     @property
     def status_text(self) -> str:
         if self._ser is None:
+            where = "otomatis" if self.auto_port else self.port
             extra = f" ({self._last_error})" if self._last_error else ""
-            return f"MENCARI ESP32 di {self.port}...{extra}"
+            return f"MENCARI ESP32 ({where})...{extra}"
         if not self._ready:
             return f"{self.port}: menunggu READY"
+        if self.status_stale():
+            return f"{self.port}: ESP32 tidak melapor > {STATUS_STALE_S:.0f} s"
         return f"TERHUBUNG {self.port}"
 
+    def _resolve_port(self) -> str:
+        if not self.auto_port:
+            return self.port_setting
+        from .ports import list_esp32_ports
+        cands = list_esp32_ports()
+        key = tuple((c.device, c.chip) for c in cands)
+        if key != self._last_candidates:
+            self._last_candidates = key
+            if cands:
+                names = ", ".join(f"{c.device} ({c.chip})" for c in cands)
+                self.record("sys", f"port otomatis: kandidat {names}; dipakai {cands[0].device}")
+        if not cands:
+            raise OSError("ESP32 tidak ditemukan")
+        return cands[0].device
+
     def _open(self) -> None:
+        port = self._resolve_port()
         s = self._serial_mod.Serial()
-        s.port, s.baudrate = self.port, self.baud
+        s.port, s.baudrate = port, self.baud
         s.timeout, s.write_timeout = 0.05, 0.05
         s.open()
         with self._lock:
+            self.port = port
             self._ser = s
             self._ready = False
         self._last_error = ""
         # Fallback: kalau firmware sudah jalan (tidak reset saat port dibuka), READY tidak datang.
-        # Kirim ping; balasan OK juga dianggap tanda siap.
+        # Kirim ping; balasan OK (atau laporan T) juga dianggap tanda siap.
         threading.Timer(2.5, self._ping_if_not_ready).start()
 
     def _ping_if_not_ready(self) -> None:
@@ -355,6 +258,7 @@ class SerialLink(LinkBase):
             self._ready = False
         self._last_error = str(err)[:40]
         self.last_sent = None
+        self.last_status = None
 
     def _run(self) -> None:
         buf = b""
@@ -364,7 +268,8 @@ class SerialLink(LinkBase):
                     self._open()
                     buf = b""
                 except Exception as e:
-                    self._last_error = type(e).__name__
+                    self._last_error = str(e)[:40] if isinstance(e, OSError) and "ESP32" in str(e) \
+                        else type(e).__name__
                     self._stop.wait(1.0)
                     continue
             try:
@@ -401,15 +306,13 @@ class SerialLink(LinkBase):
     def _update_io(self, now: float) -> None:
         while self._inbox:
             line = self._inbox.popleft()
-            if not self._ready and line in ("READY", "OK"):
+            if not self._ready and (line in ("READY", "OK") or parse_telemetry(line)):
                 self._ready = True
-                if line == "OK":
+                if line != "READY":
                     # firmware sudah berjalan sebelum port dibuka (tidak reboot)
-                    self.log.append("< OK (siap)")
-                    self.shadow.reset(now)
+                    self.log.append("< firmware sudah berjalan (siap)")
                     self.last_sent = None
                     self._needs_setup = True
-                    continue
             self._on_reply(line, now)
 
     def close(self) -> None:
@@ -418,5 +321,115 @@ class SerialLink(LinkBase):
         self._drop("ditutup")
 
 
-def make_link(cfg: Config, mock: bool, port: str | None = None, verbose: bool = False) -> LinkBase:
-    return MockLink(cfg, verbose=verbose) if mock else SerialLink(cfg, port)
+# =============================================================================
+class SilLink(LinkBase):
+    """MODE SIMULASI / SIL (spec 003-004): firmware ESP32 ASLI dijalankan di laptop sebagai proses anak.
+
+    Protokol sama persis dengan USB serial, lewat stdin/stdout program SIL. Posisi servo datang dari
+    laporan `T` firmware, sama seperti di mode asli.
+    """
+
+    def __init__(self, cfg: Config, exe=None, verbose: bool = False, mode_name: str = "SIL"):
+        super().__init__(cfg)
+        from . import sil
+        import subprocess
+        self.mode_name = mode_name
+        self.verbose = verbose
+        self.exe = exe or sil.build_sil().exe          # SilUnavailable / SilBuildError kalau gagal
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self._proc = subprocess.Popen([str(self.exe), "--clock", "real"], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      bufsize=0, creationflags=flags)
+        self._inbox: deque[str] = deque()
+        self._ready = False
+        self._plugged = True
+        threading.Thread(target=self._read_stdout, name="SilLink-out", daemon=True).start()
+        threading.Thread(target=self._drain_stderr, name="SilLink-err", daemon=True).start()
+
+    # --- status -------------------------------------------------------------
+    @property
+    def process_alive(self) -> bool:
+        return self._proc.poll() is None
+
+    def _link_up(self) -> bool:
+        return self._ready and self.process_alive and self._plugged
+
+    @property
+    def status_text(self) -> str:
+        if not self.process_alive:
+            return f"SIL berhenti (kode {self._proc.returncode})"
+        if not self._plugged:
+            return f"{self.mode_name}: kabel virtual 'dicabut'"
+        if not self._ready:
+            return f"{self.mode_name}: menunggu READY"
+        if self.status_stale():
+            return f"{self.mode_name}: firmware tidak melapor > {STATUS_STALE_S:.0f} s"
+        return f"{self.mode_name}: firmware asli di laptop"
+
+    def toggle_unplug(self) -> None:
+        """Pura-pura cabut/colok kabel USB (untuk menguji watchdog dan auto-reconnect)."""
+        self._plugged = not self._plugged
+        self.record("sys", "kabel virtual dicolok" if self._plugged else "kabel virtual dicabut")
+        if self._plugged:
+            self.last_sent = None
+            self._needs_setup = True
+            self.last_status_t = time.monotonic()
+
+    # --- I/O ----------------------------------------------------------------
+    def _read_stdout(self) -> None:
+        for raw in iter(self._proc.stdout.readline, b""):
+            line = raw.decode("ascii", errors="replace").strip()
+            if line:
+                self._inbox.append(line)
+
+    def _drain_stderr(self) -> None:
+        # laporan POS program SIL tidak dipakai di sini, tapi harus dibaca agar pipa tidak penuh
+        for _ in iter(self._proc.stderr.readline, b""):
+            pass
+
+    def _write_line(self, line: str, now: float) -> bool:
+        if not self._ready or not self.process_alive or not self._plugged:
+            return False
+        try:
+            self._proc.stdin.write((line + "\n").encode("ascii"))
+            self._proc.stdin.flush()
+        except (OSError, ValueError):
+            return False
+        if self.verbose:
+            print(f"[{self.mode_name}] > {line}")
+        return True
+
+    def _update_io(self, now: float) -> None:
+        while self._inbox:
+            line = self._inbox.popleft()
+            if not self._plugged:
+                continue                           # kabel "dicabut": balasan tidak sampai
+            if self.verbose:
+                print(f"[{self.mode_name}] < {line}")
+            if line == "READY":
+                self._ready = True
+            self._on_reply(line, now)
+
+    def close(self) -> None:
+        try:
+            self._proc.stdin.close()               # program SIL berhenti saat stdin ditutup
+            self._proc.wait(timeout=1.0)
+        except Exception:
+            pass
+        if self.process_alive:
+            self._proc.kill()
+            self._proc.wait(timeout=1.0)
+
+
+MODES = ("sim", "real", "sil")
+
+
+def make_link(cfg: Config, mode: str, port: str | None = None, verbose: bool = False) -> LinkBase:
+    """mode: "sim" / "sil" (firmware asli di laptop, butuh g++) atau "real" (ESP32 via USB)."""
+    if mode == "sim":
+        return SilLink(cfg, verbose=verbose, mode_name="SIMULASI")
+    if mode == "sil":
+        return SilLink(cfg, verbose=verbose, mode_name="SIL")
+    if mode == "real":
+        return SerialLink(cfg, port)
+    raise ValueError(f"mode tidak dikenal: {mode}")

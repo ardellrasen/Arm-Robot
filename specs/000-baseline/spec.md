@@ -99,8 +99,15 @@ Space/tombol ditekan lagi, lalu masuk IDLE. Saat masuk IDLE, aplikasi mengirim `
 ### 3.3 Protokol serial (115200, ASCII, `\n`)
 `A <base> <lengan> <grip01>` (tanpa balasan), `H`, `S <1..30>`, `G <open> <close>`, `P` → `OK`.
 Baris yang tidak valid → `ERR <pesan>`. Saat boot → `READY`. `A` dikirim hanya kalau nilainya
-berubah, atau minimal tiap `keepalive_ms` (200 ms). Setelah `READY` (atau `OK` dari ping),
-aplikasi mengirim `S` dan `G` dari config.
+berubah, atau minimal tiap `keepalive_ms` (200 ms). Setelah `READY` (atau `OK` dari ping, atau
+laporan `T` kalau firmware sudah berjalan), aplikasi mengirim `S` dan `G` dari config.
+
+Laporan firmware ([spec 004](../004-firmware-telemetry/spec.md)):
+- `T <posisi b l g> | <target b l g> | <AKTIF|TAHAN|PULANG>`: saat posisi/target/status berubah
+  (paling sering 10×/detik) dan 1×/detik walau diam. Laporan pertama langsung setelah `READY`.
+- `INFO terhubung` (perintah `A` pertama, atau setelah TAHAN/PULANG), `INFO terputus` (AKTIF→TAHAN).
+- `T 0` / `T 1` → `OK`: mematikan/menyalakan laporan `T` dan `INFO`. Nilai lain → `ERR T harus 0 atau 1`.
+- Aplikasi: laporan basi > 2 s (kecuali setelah `T 0`) → ESP32 dianggap terputus.
 
 ### 3.4 Firmware ESP32
 Lokasi: `esp32/ArmRobot/ArmRobot.ino`. Build dengan Arduino CLI (`arduino-cli compile
@@ -109,13 +116,20 @@ ESP32Servo 3.2.1. Port upload diberikan saat upload (`-p COMx`).
 Loop 50 Hz, tiap tick maksimal `MAX_STEP` (3°). Ke home pakai 1°/tick. Clamp `MIN_DEG/MAX_DEG`.
 Watchdog: 1 s tanpa `A` → tahan posisi, 10 s → pulang pelan ke home. Parsing tanpa blocking.
 Lebar pulsa per servo `SERVO_MIN_US`/`SERVO_MAX_US` {base, lengan, gripper} = {500, 500, 500} /
-{2500, 2500, 2400} µs untuk 0–180° (MG996R / SG90; default, dikalibrasi di hardware). Disalin di
-`FirmwareParams` dan dijaga oleh tes sinkron konstanta.
+{2500, 2500, 2400} µs untuk 0–180° (MG996R / SG90; default, dikalibrasi di hardware).
+Laporan status: `TELEMETRY_MIN_MS = 100`, `TELEMETRY_HEARTBEAT_MS = 1000` (flash 21%, RAM 6%).
 
 ### 3.5 Mode
-- **Simulasi:** `MockLink` + `VirtualESP32` (tiruan firmware di Python, perilakunya identik).
-- **Asli:** `SerialLink`: thread baca, reconnect tiap 1 s, `VirtualESP32` sebagai bayangan
-  untuk memperkirakan posisi servo.
+- **Simulasi** (`--mode sim`) dan **SIL** (`--mode sil`, [spec 003](../003-firmware-sil/spec.md)):
+  `SilLink` menjalankan `ArmRobot.ino` asli yang dikompilasi g++ bersama lapisan tiruan
+  `digital-twin/sil/` (Serial lewat stdin/stdout). Build otomatis ke `digital-twin/build/sil/` hanya
+  kalau sumber berubah. Tanpa g++: pesan jelas. Mode sim punya cabut kabel virtual (`U`). Tiruan
+  Python `VirtualESP32` dihapus di spec 004.
+- **Asli** (`--mode real`): `SerialLink`: thread baca, reconnect tiap 1 s. `serial.port: auto`
+  (default) mencari port ESP32 dari VID:PID chip USB (CP2102 / CH340 / CH9102), mencatat kandidat,
+  dan mencari ulang setiap mencoba menyambung. `--port` memaksa port tertentu.
+- Di semua mode, posisi model 3D = posisi di laporan `T` terakhir. Sebelum ada laporan, dipakai
+  target terakhir.
 
 ### 3.6 UI
 - Utama: web lokal (`http://localhost:8765`, hanya 127.0.0.1, dibuka sebagai jendela app
@@ -124,12 +138,18 @@ Lebar pulsa per servo `SERVO_MIN_US`/`SERVO_MAX_US` {base, lengan, gripper} = {5
 - Model 3D: servo base dan lengan MG996R, gripper SG90. Ukuran servo dan tata letak bagian statis
   (pelat, tiang, turret, bracket, servo lengan, poros) dihitung dari `L`/`H0` oleh modul murni
   `app/web/js/robot_dims.js`, yang menolak `H0` terlalu kecil untuk MG996R (minimal ≈ 8,3 cm).
+- **Serial monitor** (spec 004): tombol di bilah atas membuka `monitor.html` di jendela terpisah.
+  Menampilkan semua baris laptop ↔ ESP32 (waktu, arah, isi; riwayat 200 baris saat dibuka, simpan
+  maks 2000), jeda gulir, bersihkan, filter laporan `T`. Kotak isian mengirim satu baris (≤ 63
+  karakter ASCII) lewat `POST /api/cmd {"cmd":"serial"}`, hanya saat IDLE/ESTOP (dicek di server).
+  Data lewat SSE `/serial`. Log halaman utama tidak memuat `A` dan `T`.
 - Cadangan: jendela OpenCV (`--ui opencv`).
 - Keyboard: Space E-STOP, V sudut pandang, C kalibrasi, F layar penuh, U cabut kabel (sim), Q keluar.
 
 ### 3.7 Tools
-`tools/serial_console.py` (manual, `--mock`), `tools/calibrate_servo.py` (menulis `servos.*`
-ke `config.yaml` tanpa menghapus komentar).
+`tools/serial_console.py` (manual; port otomatis, `--port`, atau `--mock` = firmware asli lewat
+SIL), `tools/calibrate_servo.py` (menulis `servos.*` ke `config.yaml` tanpa menghapus komentar;
+menampilkan posisi dari laporan `T`).
 
 ## 4. Kriteria sukses (yang sudah terpenuhi)
 - [x] `pytest`: 48 tes lulus (mapping, kinematika, servo map, firmware tiruan + sinkron konstanta,
@@ -140,18 +160,23 @@ ke `config.yaml` tanpa menghapus komentar).
 - [ ] Robot fisik mengikuti tangan dan gripper menutup saat dicubit. **Belum dites.**
 
 ## 5. Strategi tes
-- Python: pytest di `digital-twin/tests/`. Logika pure dites langsung. Firmware dites lewat
-  `VirtualESP32`, tes sinkron konstanta dengan `ArmRobot.ino`, dan tes kompilasi Arduino CLI
-  (di-skip kalau `arduino-cli` tidak terpasang).
+- Python: pytest di `digital-twin/tests/`. Logika pure dites langsung. Link/controller/web tanpa
+  hardware memakai `tests/fakes.py::FakeLink`; `SerialLink` dengan port serial palsu; port otomatis
+  dengan daftar port palsu.
+- Firmware: **firmware asli dites lewat SIL** dengan jam manual (`tests/test_sil_firmware.py`:
+  boot, ping, rate limit, watchdog, ERR, clamp, `S`/`G`, waving 2 Hz 10 s) dan tes kompilasi
+  Arduino CLI. Laporan `T`/`INFO` belum punya tes SIL sendiri (spec 004 dikerjakan langsung atas
+  permintaan pemilik proyek; dicek manual dan lewat jendela monitor). Tes SIL di-skip kalau g++ tidak ada, tes kompilasi di-skip kalau `arduino-cli`
+  tidak ada.
 - JavaScript UI: logika murni dites dengan `node --test` di `digital-twin/tests/js/` (saat ini
-  `robot_dims.js`), dijalankan juga oleh pytest (`tests/test_js.py`, di-skip kalau Node tidak ada).
+  `robot_dims.js`, `mode_text.js`, `monitor_model.js`), dijalankan juga oleh pytest (`tests/test_js.py`, di-skip kalau Node tidak ada).
   `digital-twin/package.json` hanya penanda modul ES, tanpa dependensi npm. Sisa logika UI belum
   dites (lihat §7).
 - Hardware: checklist manual di README.
 
 ## 6. Batasan
 - Selalu: clamp di Python dan firmware, parameter fisik lewat `config.yaml`, semua fitur jalan
-  dengan `--mode sim`.
+  dengan `--mode sim` (dan `--mode sil` kalau g++ ada).
 - Tanya dulu: menambah dependensi, mengubah protokol serial, mengubah geometri atau batas sudut.
 - Jangan pernah: menambah sendi/servo, IK multi-link, estimasi kedalaman, memuat CDN di UI.
 
@@ -160,6 +185,11 @@ ke `config.yaml` tanpa menghapus komentar).
   pisahkan logika murni lalu tes dengan `node --test` (seperti `robot_dims.js`).
 - Firmware dan wiring A+ belum dites di hardware (checklist di README).
 - M7 record & playback belum dikerjakan (opsional).
+- Firmware: kalau ESP32 reset di tengah jalan (misalnya brown-out) sementara laptop masih mengirim
+  `A`, perintah yang menumpuk selama `delay(200)` diproses sebelum pengejaran tick, sehingga servo
+  bisa melompat beberapa langkah sekaligus (ditemukan lewat SIL, spec 003). Kandidat perbaikan
+  firmware lewat spec sendiri.
+- `tests/test_web.py::test_mjpeg_stream` kadang timeout (race di `web_server.py`, lihat spec 002).
 - `L`/`H0` masih perkiraan untuk MG996R (15 / 10 cm). Ukuran final, bentuk gripper, dan rentang
   sudut aman secara mekanik belum diputuskan.
 

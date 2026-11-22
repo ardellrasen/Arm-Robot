@@ -18,15 +18,19 @@ import cv2
 from . import kinematics
 from .config import Config, ConfigError, load_config
 from .controller import Controller, Telemetry
-from .link import MockLink, make_link
+from .link import MODES, SilLink, make_link
+from .sil import SilBuildError, SilUnavailable
+
+MODE_LABEL = {"sim": "SIMULASI", "real": "ASLI", "sil": "SIL"}
 from .sources import CameraSource, MouseSource
 
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Robot Arm ITB Insight - hand tracking")
     p.add_argument("--config", help="path config.yaml (default: config/config.yaml)")
-    p.add_argument("--mode", choices=["sim", "real"],
-                   help="sim = simulasi tanpa ESP32, real = ESP32 via serial (default dari config serial.mock)")
+    p.add_argument("--mode", choices=list(MODES),
+                   help="sim = simulasi tanpa ESP32, real = ESP32 via serial, sil = firmware ESP32 asli "
+                        "dijalankan di laptop (butuh g++) (default dari config serial.mock)")
     p.add_argument("--mock", action="store_true", help="alias untuk --mode sim")
     p.add_argument("--port", help="port serial, mis. COM5 atau /dev/ttyUSB0 (override config)")
     src = p.add_mutually_exclusive_group()
@@ -45,6 +49,15 @@ def parse_args(argv=None):
     return p.parse_args(argv)
 
 
+def select_mode(args, cfg: Config) -> str:
+    """Mode link: --mock > --mode > config serial.mock."""
+    if args.mock:
+        return "sim"
+    if args.mode:
+        return args.mode
+    return "sim" if cfg.serial.mock else "real"
+
+
 def web_static_config(cfg: Config, mode_label: str) -> dict:
     g, m, s = cfg.geometry, cfg.mapping, cfg.servos
     z_lo, z_hi = kinematics.height_limits(g.L, g.H0, *m.pitch_range)
@@ -60,6 +73,17 @@ def web_static_config(cfg: Config, mode_label: str) -> dict:
     }
 
 
+MANUAL_ALLOWED_STATES = ("IDLE", "ESTOP")
+
+
+def handle_manual_serial(link, state: str, line: str) -> bool:
+    """Perintah dari jendela Serial monitor: hanya dikirim saat robot Siaga atau Dihentikan."""
+    if state not in MANUAL_ALLOWED_STATES:
+        link.record("sys", f"ditolak: robot sedang aktif, perintah '{line.strip()}' tidak dikirim")
+        return False
+    return link.send_manual(line)
+
+
 def run_web(args, cfg, source, link, ctrl, mode_label, fullscreen) -> None:
     from .web_server import WebHub, open_app_window
     port = args.web_port or cfg.ui.web_port
@@ -73,7 +97,7 @@ def run_web(args, cfg, source, link, ctrl, mode_label, fullscreen) -> None:
     if cfg.ui.open_browser and not args.no_browser:
         open_app_window(hub.url, fullscreen)
 
-    fps, last_t, n = 0.0, time.monotonic(), 0
+    fps, last_t, n, serial_seq = 0.0, time.monotonic(), 0, 0
     try:
         while True:
             frame, feats = source.read()
@@ -88,17 +112,23 @@ def run_web(args, cfg, source, link, ctrl, mode_label, fullscreen) -> None:
                     ctrl.toggle_estop()
                 elif cmd == "calib":
                     ctrl.toggle_calib()
-                elif cmd == "unplug" and isinstance(link, MockLink):
+                elif cmd == "unplug" and isinstance(link, SilLink):
                     link.toggle_unplug()
                 elif cmd == "mouse" and isinstance(source, MouseSource) and not source.demo:
                     try:
                         source.on_mouse(float(c["x"]), float(c["y"]), bool(c["inside"]), bool(c["pressed"]))
                     except (KeyError, TypeError, ValueError):
                         pass
+                elif cmd == "serial":
+                    handle_manual_serial(link, ctrl.sm.state.name, str(c.get("line", "")))
                 elif cmd == "quit":
                     quit_req = True
             tele = ctrl.step(feats, now)
             hub.publish(tele.to_dict(fps, mode_label, source.name), frame)
+            new_lines = link.traffic_since(serial_seq)
+            if new_lines:
+                serial_seq = new_lines[-1].seq
+            hub.push_serial([t.to_dict() for t in new_lines], tele.state.name)
             n += 1
             if quit_req or (args.frames and n >= args.frames):
                 break
@@ -146,7 +176,7 @@ def run_opencv(args, cfg, source, link, ctrl, mode_label, fullscreen) -> None:
                 ctrl.toggle_calib()
             elif key == ord("f"):
                 ui.toggle_fullscreen()
-            elif key == ord("u") and isinstance(link, MockLink):
+            elif key == ord("u") and isinstance(link, SilLink):
                 link.toggle_unplug()
     finally:
         if args.snapshot and canvas is not None:
@@ -162,11 +192,7 @@ def main(argv=None) -> int:
         print(f"[CONFIG ERROR] {e}")
         return 2
 
-    mock = cfg.serial.mock
-    if args.mode:
-        mock = args.mode == "sim"
-    if args.mock:
-        mock = True
+    mode = select_mode(args, cfg)
     fullscreen = cfg.ui.fullscreen
     if args.windowed:
         fullscreen = False
@@ -183,8 +209,13 @@ def main(argv=None) -> int:
             print(f"[KAMERA] {e}")
             return 3
 
-    link = make_link(cfg, mock, args.port, verbose=args.verbose)
-    mode_label = "SIMULASI" if mock else "ASLI"
+    try:
+        link = make_link(cfg, mode, args.port, verbose=args.verbose)
+    except (SilUnavailable, SilBuildError) as e:
+        print(f"[SIL] {e}")
+        source.close()
+        return 2
+    mode_label = MODE_LABEL[mode]
     print(f"[INFO] Mode {mode_label} | input: {source.name} | UI: {backend} | {link.status_text}")
     ctrl = Controller(cfg, link)
     try:

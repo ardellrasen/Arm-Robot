@@ -1,0 +1,54 @@
+/* =========================================================================
+   Jendela Serial monitor (spec 004). Token dari style.css / DESIGN.md:
+   abu netral, warna hanya untuk status, IBM Plex, sentence case.
+   ========================================================================= */
+body.monitor {
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh;
+  background: var(--ground);
+}
+
+.mon-bar {
+  display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap;
+  padding: var(--sp-2) var(--sp-5); background: var(--bar); border-bottom: 1px solid var(--line);
+}
+.mon-bar h1 { font-size: var(--t-lg); font-weight: 600; }
+.mon-conn { font-size: var(--t-sm); color: var(--ink-2); }
+.mon-conn.bad { color: var(--warn); }
+.mon-tools { margin-left: auto; display: flex; align-items: center; gap: var(--sp-3); }
+.mon-check { font-size: var(--t-sm); color: var(--ink-2); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.mon-tools button, .mon-send button {
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius);
+  padding: 6px 14px; font-size: var(--t-sm);
+}
+.mon-tools button:hover, .mon-send button:hover:not(:disabled) { border-color: var(--ink-2); }
+.mon-tools button[aria-pressed="true"] { background: var(--ink); color: var(--bar); border-color: var(--ink); }
+
+.mon-log { overflow-y: auto; padding: var(--sp-2) 0; font: 400 var(--t-sm)/1.5 var(--mono); }
+.mon-empty { padding: var(--sp-4) var(--sp-5); color: var(--ink-3); font-family: var(--font); }
+.mon-log ol { list-style: none; margin: 0; padding: 0; }
+.mon-log li {
+  display: grid; grid-template-columns: 13ch 15ch minmax(0, 1fr); gap: var(--sp-3);
+  padding: 1px var(--sp-5); white-space: pre-wrap; word-break: break-all;
+}
+.mon-log li:hover { background: var(--surface); }
+.mon-log .time { color: var(--ink-3); }
+.mon-log .dir { color: var(--ink-3); font-family: var(--font); }
+.mon-log .k-tx .text { color: var(--ink); }
+.mon-log .k-rx .text { color: var(--ink); }
+.mon-log .k-status .text { color: var(--ink-2); }
+.mon-log .k-info .text { color: var(--good-ink); }
+.mon-log .k-err .text { color: var(--crit-ink); }
+.mon-log .k-sys .text { color: var(--warn); font-family: var(--font); }
+
+.mon-send { padding: var(--sp-3) var(--sp-5) var(--sp-4); background: var(--bar); border-top: 1px solid var(--line); }
+.mon-send label { font-size: var(--t-xs); color: var(--ink-3); }
+.mon-send-row { display: flex; gap: var(--sp-2); margin-top: var(--sp-1); }
+.mon-send input {
+  flex: 1; min-width: 0; background: var(--ground); color: var(--ink);
+  border: 1px solid var(--line-2); border-radius: var(--radius);
+  padding: 7px 10px; font: 400 var(--t-sm) var(--mono);
+}
+.mon-send input:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.mon-send input:disabled, .mon-send button:disabled { opacity: 0.45; cursor: not-allowed; }
+.mon-hint { min-height: 1.4em; margin-top: var(--sp-1); font-size: var(--t-xs); color: var(--ink-2); }
+.mon-hint.err { color: var(--crit-ink); }

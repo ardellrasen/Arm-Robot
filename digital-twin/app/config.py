@@ -17,7 +17,7 @@ class ConfigError(ValueError):
 
 @dataclass
 class SerialCfg:
-    port: str = "COM5"
+    port: str = "auto"      # auto = cari port ESP32 sendiri (spec 004)
     baud: int = 115200
     mock: bool = True
     speed_deg_per_tick: int = 3

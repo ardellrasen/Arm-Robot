@@ -9,7 +9,7 @@ import pytest
 
 from app.config import Config
 from app.controller import Controller
-from app.link import MockLink
+from tests.fakes import FakeLink
 from app.main import web_static_config
 from app.state import State
 from app.tracker import HandFeatures
@@ -84,7 +84,7 @@ def test_mjpeg_stream(hub):
 
 def test_controller_telemetry_follows_hand():
     cfg = Config()
-    ctrl = Controller(cfg, MockLink(cfg))
+    ctrl = Controller(cfg, FakeLink(cfg))
     import time
     t0, t = time.monotonic(), None     # jam yang sama dengan VirtualESP32
     for i in range(60):   # tangan di kiri atas, sambil mencubit
@@ -95,3 +95,41 @@ def test_controller_telemetry_follows_hand():
     assert d["state"] == "LIVE" and d["jt"]["grip"] == 1
     assert d["ja"]["yaw"] > 0          # posisi nyata (rate-limited) bergerak ke target
     json.dumps(d)                      # harus bisa dikirim lewat SSE
+
+
+def post_cmd(hub, body):
+    req = urllib.request.Request(f"http://127.0.0.1:{hub.port}/api/cmd", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    return urllib.request.urlopen(req, timeout=3)
+
+
+def read_data(resp, tries=20):
+    for _ in range(tries):
+        line = resp.readline().decode()
+        if line.startswith("data: "):
+            return json.loads(line[6:])
+    raise AssertionError("tidak ada data SSE")
+
+
+def test_serial_command_validation(hub):
+    assert post_cmd(hub, {"cmd": "serial", "line": "P"}).status == 200
+    for bad in ({"cmd": "serial"}, {"cmd": "serial", "line": ""}, {"cmd": "serial", "line": "A " + "9" * 70},
+                {"cmd": "serial", "line": "A 9é 9 0"}, {"cmd": "serial", "line": 5}):
+        with pytest.raises(urllib.error.HTTPError):
+            post_cmd(hub, bad)
+    assert hub.pop_commands() == [{"cmd": "serial", "line": "P"}]
+
+
+def test_serial_sse_history_then_new_lines(hub):
+    hub.push_serial([{"seq": i, "t": 0.0, "dir": "rx", "text": f"baris {i}"} for i in range(1, 251)], "IDLE")
+    resp = get(hub, "/serial")
+    assert resp.headers["Content-Type"] == "text/event-stream"
+    first = read_data(resp)
+    assert first["state"] == "IDLE"
+    assert len(first["lines"]) == 200 and first["lines"][-1]["text"] == "baris 250"   # riwayat 200 terakhir
+    hub.push_serial([{"seq": 251, "t": 0.0, "dir": "tx", "text": "A 100 90 0"}], "LIVE")
+    nxt = read_data(resp)
+    assert nxt["state"] == "LIVE" and [ln["text"] for ln in nxt["lines"]] == ["A 100 90 0"]
+    hub.push_serial([], "ESTOP")                          # status berubah tanpa baris baru tetap dikirim
+    assert read_data(resp) == {"state": "ESTOP", "lines": []}
+    resp.close()
