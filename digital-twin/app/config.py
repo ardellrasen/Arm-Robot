@@ -78,10 +78,20 @@ class GripServoCfg:
 
 
 @dataclass
+class Lengan2ServoCfg:
+    """Servo lengan kanan (GPIO 26, spec 005): firmware menulis 180 - lengan + trim."""
+    trim: int = 0
+
+
+TRIM_MAX = 15   # sama dengan TRIM_MAX di ArmRobot.ino
+
+
+@dataclass
 class ServosCfg:
     base: JointServoCfg = field(default_factory=JointServoCfg)
     lengan: JointServoCfg = field(default_factory=JointServoCfg)
     grip: GripServoCfg = field(default_factory=GripServoCfg)
+    lengan2: Lengan2ServoCfg = field(default_factory=Lengan2ServoCfg)
 
 
 @dataclass
@@ -173,6 +183,9 @@ def validate(cfg: Config) -> None:
     g = cfg.servos.grip
     if not (0 <= g.open <= 180 and 0 <= g.close <= 180):
         raise ConfigError("servos.grip.open/close harus 0..180")
+    trim = cfg.servos.lengan2.trim
+    if isinstance(trim, bool) or not isinstance(trim, int) or not (-TRIM_MAX <= trim <= TRIM_MAX):
+        raise ConfigError(f"servos.lengan2.trim harus bilangan bulat -{TRIM_MAX}..{TRIM_MAX}")
     if not (1 <= cfg.serial.speed_deg_per_tick <= 30):
         raise ConfigError("serial.speed_deg_per_tick harus 1..30")
     if not (20 <= cfg.serial.keepalive_ms <= 900):

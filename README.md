@@ -123,15 +123,20 @@ tangan hilang sebentar, posisi ditahan) → kembali SIAGA setelah `ui.idle_timeo
 
 1. Rangkai sesuai skematik [esp32/wiring.svg](esp32/wiring.svg). Daftar komponen (BOM) dan aturan
    wiring ada di [baseline spec §2](specs/000-baseline/spec.md). Ringkasnya:
-   - Base MG996R di GPIO 13, lengan MG996R di GPIO 14, gripper SG90 di GPIO 27, masing-masing lewat
-     resistor 330 Ω.
+   - Base MG996R di GPIO 13, gripper SG90 di GPIO 27, dan sendi lengan digerakkan **dua MG996R
+     berhadapan**: dilihat dari depan robot, kiri di GPIO 14 dan kanan di GPIO 26 (spec 005). Semua
+     sinyal lewat resistor 330 Ω.
    - Daya servo: adaptor 12 V 5 A → saklar → buck **XL4016** yang diatur ke **5,5 V** (ukur dengan
-     multimeter **sebelum** servo dipasang). Kapasitor 1000 µF di output XL4016, 470 µF di dekat
-     tiap servo.
+     multimeter **sebelum** servo dipasang). Kapasitor 470 µF di dekat servo (kapasitor 1000 µF di
+     output XL4016 tidak dipakai, sudah diuji aman tanpanya).
    - ESP32 **hanya** diberi daya dari USB laptop. Jangan sambungkan 12 V atau 5,5 V ke VIN/5V ESP32.
      **Satukan GND** ESP32 dengan GND servo.
    - Breadboard hanya untuk ESP32, resistor, dan sinyal. Arus servo lewat terminal blok dan kabel
      18–20 AWG.
+   - **Versi PCB matrix 5×7 cm (18×24 lubang):** posisi komponen dan jalur solder ada di
+     [esp32/pcb-matrix-layout.svg](esp32/pcb-matrix-layout.svg) (tampak atas dan bawah). Bus GND dan
+     +5,5 V memakai kawat tembaga tebal di sisi solder, bukan jalur breadboard. Baris 15 (GPIO 26)
+     = servo lengan kanan, baris 17 (GPIO 14) = servo lengan kiri.
 2. Build dan upload dengan [Arduino CLI](https://arduino.github.io/arduino-cli/) dari root repo.
    Board (`esp32:esp32:esp32`), core esp32 3.3.12, dan library ESP32Servo 3.2.1 dikunci di
    `esp32/ArmRobot/sketch.yaml`, jadi tidak perlu memasang core atau library secara manual.
@@ -159,21 +164,35 @@ tangan hilang sebentar, posisi ditahan) → kembali SIAGA setelah `ui.idle_timeo
    ```
    Cari `center`, `min`, `max`, dan `sign` untuk base dan lengan, lalu `open` dan `close` untuk
    gripper. Setelah itu ketik `save`, dan hasilnya ditulis ke `config/config.yaml`.
+
+   **Dua servo lengan (spec 005).** Firmware menulis servo kanan = `180 − lengan + trim`, karena
+   kedua servo berhadapan. Horn dipasang pada gerigi 25 gigi (14,4° per gigi), jadi horn kanan
+   hampir pasti meleset sedikit, dan tanpa koreksi kedua servo akan saling dorong (panas, dengung,
+   arus besar). Urutannya:
+   1. Lepas horn kanan. Upload firmware, kirim `A 90 60 0`: servo kiri ke 60°, kanan ke 120°.
+      Pastikan keduanya berputar **berlawanan**.
+   2. Kirim `A 90 90 0` (keduanya 90°), lalu pasang horn kanan pada gigi yang paling pas.
+   3. Di `calibrate_servo.py`, ubah trim sedikit-sedikit (`trim +1`, `trim -1`, atau `trim =-4`)
+      sampai dengung hilang dan arus saat diam paling kecil (ukur di jalur 5,5 V). Tanda + atau −
+      dicoba saja. Batasnya ±15°; kalau kurang, pasang ulang horn satu gigi. Lalu `save`.
+   Trim disimpan di `servos.lengan2.trim` dan dikirim ke ESP32 (`K <trim>`) setiap kali aplikasi
+   terhubung. Sebelum itu (misalnya saat boot), firmware memakai trim 0.
 5. Jalankan `jalankan_asli.bat`. Port dicari otomatis (chip CP2102/CH340/CH9102). Kalau ada beberapa
    ESP32, isi `serial.port` di config atau pakai `--port COMx`.
 
 ### Protokol serial
 
-Sesuai [baseline spec §3.3](specs/000-baseline/spec.md), termasuk satu perintah: `G <open> <close>` untuk mengatur sudut buka/tutup
-gripper. Aplikasi mengirim perintah ini otomatis saat terhubung, sehingga `config.yaml` tetap jadi
-satu-satunya sumber nilai kalibrasi. Setelah menerima `READY` (atau `OK` dari ping), aplikasi
-mengirim `S` dan `G`. Kalau kabel dicabut, aplikasi otomatis mencoba menyambung lagi tiap 1 detik.
+Sesuai [baseline spec §3.3](specs/000-baseline/spec.md), termasuk dua perintah tambahan:
+`G <open> <close>` untuk sudut buka/tutup gripper, dan `K <trim>` (−15..15, spec 005) untuk trim
+servo lengan kanan. Aplikasi mengirim keduanya otomatis saat terhubung, sehingga `config.yaml` tetap
+jadi satu-satunya sumber nilai kalibrasi. Setelah menerima `READY` (atau `OK` dari ping), aplikasi
+mengirim `S`, `G`, lalu `K`. Kalau kabel dicabut, aplikasi otomatis mencoba menyambung lagi tiap 1 detik.
 
 Laporan dari firmware (spec 004):
 
 | Baris | Kapan |
 | --- | --- |
-| `T <posisi b l g> \| <target b l g> \| <AKTIF\|TAHAN\|PULANG>`, mis. `T 93 90 20 \| 120 90 20 \| AKTIF` | Saat posisi/target/status berubah (paling sering 10×/detik), dan 1×/detik walau diam |
+| `T <posisi b l g l2> \| <target b l g l2> \| <AKTIF\|TAHAN\|PULANG>`, mis. `T 90 60 20 120 \| 90 60 20 120 \| AKTIF` (`l2` = servo lengan kanan; `l + l2` = 180 + trim) | Saat posisi/target/status berubah (paling sering 10×/detik), dan 1×/detik walau diam |
 | `INFO terhubung` | Perintah `A` pertama setelah boot, atau setelah TAHAN/PULANG |
 | `INFO terputus` | 1 detik tanpa perintah `A` (watchdog menahan posisi) |
 
@@ -196,7 +215,13 @@ diam lebih dari 2 detik, aplikasi menganggap ESP32 terputus.
 - [ ] Kalibrasi pulsa MG996R: pada sudut 20° dan 160°, posisi fisik base/lengan sesuai dan servo
       tidak berdengung menekan ujung
 - [ ] Tegangan di konektor servo tidak turun di bawah ~4,6 V saat base dan lengan bergerak bersamaan
-- [ ] Tidak ada brown-out (ESP32 reboot) saat 3 servo bergerak bersamaan
+- [ ] Tidak ada brown-out (ESP32 reboot) saat semua servo bergerak bersamaan
+- [ ] Spec 005: tanpa horn kanan, `A 90 60 0` → servo kiri 60°, kanan 120°, berputar berlawanan.
+      `K 3` lalu `K -3` → servo kanan bergeser pelan, `l2` di laporan `T` ikut berubah
+- [ ] Spec 005: setelah trim dikalibrasi, kedua servo lengan tidak berdengung dan tidak panas
+      setelah 5 menit; arus saat diam turun dibanding trim 0
+- [ ] Spec 005: TAHAN/PULANG dan E-STOP → kedua servo lengan tetap sinkron (tidak memuntir lengan)
+- [ ] Spec 005: XL4016 tidak terlalu panas dan tegangan tidak turun saat lengan diangkat cepat berulang kali
 - [ ] XL4016 dan adaptor tidak terlalu panas setelah dipakai lama
 - [ ] Saat robot pertama dinyalakan, semua servo menuju home tanpa lonjakan yang membuat servo lemas
 - [ ] Kecepatan ujung gripper (~39 cm/s untuk `L` 15 cm) terasa aman. Kalau tidak, turunkan

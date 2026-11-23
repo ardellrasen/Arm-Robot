@@ -1,5 +1,5 @@
 // =========================================================================
-//  Ukuran servo dan tata letak bagian statis model 3D (spec 002).
+//  Ukuran servo dan tata letak bagian statis model 3D (spec 002, dua servo lengan: spec 005).
 //  Modul murni tanpa import three, supaya bisa dites dengan `node --test`.
 //  Satuan cm. Koordinat three: x maju, y atas, z samping (sama dengan twin.js).
 // =========================================================================
@@ -64,10 +64,13 @@ export function layout(L, H0, pitchMin = -30) {
   const { columnHeight, columnRadius, columnTop, turretTop } = stack();
   const plateRadius = columnRadius + PLATE_EXTRA;
 
-  // servo lengan dipasang menyamping: poros output searah z, tepat di (x 0, y H0)
+  // Dua servo lengan menyamping dan berhadapan (spec 005): poros output searah z, tepat di (x 0, y H0),
+  // menghadap ke dalam. Dari tengah ke luar: pelat lengan, servo lengan, bracket.
+  // Jarak pelat lengan tetap seperti versi satu servo, supaya lebar lengan tidak berubah.
   const servoHalfZ = S.height / 2;
   const armPlateZ = servoHalfZ + GAP + ARM_PLATE_T / 2;
-  const bracketZ = armPlateZ + ARM_PLATE_T / 2 + GAP + BRACKET_T / 2;
+  const armServoZ = armPlateZ + ARM_PLATE_T / 2 + GAP + servoHalfZ;
+  const bracketZ = armServoZ + servoHalfZ + GAP + BRACKET_T / 2;
   const bracketTop = H0 + BRACKET_ABOVE_AXLE;
   const bracketH = bracketTop - turretTop;
   const armServoCx = -(S.length / 2 - SHAFT_FROM_END);
@@ -79,7 +82,8 @@ export function layout(L, H0, pitchMin = -30) {
     turret: box(0, columnTop + TURRET_H / 2, 0, 2 * columnRadius, TURRET_H, 2 * columnRadius),
     bracketL: box(0, turretTop + bracketH / 2, bracketZ, BRACKET_LEN, bracketH, BRACKET_T),
     bracketR: box(0, turretTop + bracketH / 2, -bracketZ, BRACKET_LEN, bracketH, BRACKET_T),
-    armServo: box(armServoCx, H0, 0, S.length, S.width, S.height),
+    armServoL: box(armServoCx, H0, armServoZ, S.length, S.width, S.height),    // GPIO 14, kiri dari depan
+    armServoR: box(armServoCx, H0, -armServoZ, S.length, S.width, S.height),   // GPIO 26, kanan dari depan
     armPlateL: box(L / 2, H0, armPlateZ, L, ARM_PLATE_H, ARM_PLATE_T),
     armPlateR: box(L / 2, H0, -armPlateZ, L, ARM_PLATE_H, ARM_PLATE_T),
   };
@@ -97,6 +101,7 @@ export function layout(L, H0, pitchMin = -30) {
     axleY: H0,
     axleLength: 2 * (bracketZ + BRACKET_T),
     armServoCx,
+    armServoZ,
     armPlateZ,
     armPlateThickness: ARM_PLATE_T,
     armPlateHeight: ARM_PLATE_H,

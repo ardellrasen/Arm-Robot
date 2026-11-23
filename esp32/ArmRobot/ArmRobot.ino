@@ -1,6 +1,8 @@
 // =====================================================================
 //  Robot Arm ITB Insight - Firmware ESP32
-//  3 servo: base (GPIO 13), lengan (GPIO 14), gripper (GPIO 27)
+//  3 sendi, 4 servo: base (GPIO 13), lengan kiri (GPIO 14), gripper (GPIO 27),
+//  lengan kanan (GPIO 26, spec 005) = cerminan lengan kiri: 180 - lengan + trim.
+//  Kiri/kanan dilihat dari depan robot. Kedua servo lengan memegang poros yang sama, berhadapan.
 //  Protokol serial 115200, ASCII, satu perintah per baris '\n':
 //    A <base> <lengan> <grip>   target sudut servo; grip 0 = buka, 1 = tutup
 //    H                          pulang pelan ke home            -> OK
@@ -8,16 +10,17 @@
 //    G <open> <close>           sudut gripper buka/tutup (0..180) -> OK   (tambahan)
 //    P                          ping                            -> OK
 //    T <0|1>                    matikan/nyalakan laporan status -> OK   (spec 004)
+//    K <trim>                   trim servo lengan kanan (-15..15) -> OK (spec 005)
 //  Balasan: READY (sekali setelah boot), OK, ERR <pesan>
 //
 //  Laporan status (spec 004), dikirim saat berubah (paling sering 10x/detik) dan 1x/detik walau diam:
-//    T <posisi b l g> | <target b l g> | <AKTIF|TAHAN|PULANG>
-//    contoh: T 93 90 20 | 120 90 20 | AKTIF
+//    T <posisi b l g l2> | <target b l g l2> | <AKTIF|TAHAN|PULANG>
+//    contoh: T 90 60 20 120 | 90 60 20 120 | AKTIF   (l2 = servo lengan kanan, spec 005)
 //  Pesan koneksi: INFO terhubung (perintah A pertama / setelah TAHAN atau PULANG),
 //                 INFO terputus  (1 detik tanpa perintah A)
 //
-//  PENTING: logika ini ditiru oleh app/link.py (VirtualESP32) untuk mode simulasi.
-//  Kalau mengubah perilaku di sini, ubah juga di sana.
+//  Mode simulasi aplikasi menjalankan file ini apa adanya (SIL, spec 003). Format laporan T
+//  dibaca app/telemetry.py: kalau diubah, ubah juga di sana.
 // =====================================================================
 #include <Arduino.h>
 #include <ESP32Servo.h>
@@ -26,6 +29,8 @@
 static const int PIN_BASE   = 13;
 static const int PIN_LENGAN = 14;
 static const int PIN_GRIP   = 27;
+static const int PIN_LENGAN2 = 26;   // servo lengan kanan (spec 005), cerminan PIN_LENGAN
+static const int TRIM_MAX    = 15;   // batas trim servo lengan kanan (derajat)
 
 // Batas keselamatan per servo {base, lengan, gripper}
 static const int MIN_DEG[3] = {20, 30, 0};
@@ -56,12 +61,15 @@ static const uint32_t TELEMETRY_HEARTBEAT_MS = 1000;  // laporan walau diam: 1x/
 enum WatchdogState { WD_ACTIVE, WD_HOLD, WD_HOME };
 
 Servo servos[3];
+Servo servoArm2;                     // lengan kanan: sudutnya selalu dihitung dari lengan kiri
 static const int PINS[3] = {PIN_BASE, PIN_LENGAN, PIN_GRIP};
 
 int currentDeg[3];
 int targetDeg[3];
 int maxStep = DEFAULT_MAX_STEP;
 int stepNow = DEFAULT_MAX_STEP;
+int trimTarget = 0;                  // dari perintah K (dikirim aplikasi dari config.yaml)
+int trimNow = 0;                     // bergerak 1 derajat per tick menuju trimTarget
 uint32_t lastACommandMs = 0;
 uint32_t lastTickMs = 0;
 WatchdogState wdState = WD_HOME;
@@ -73,9 +81,12 @@ bool lineOverflow = false;
 // Laporan status (spec 004)
 bool telemetryOn = true;
 uint32_t lastReportMs = 0;
-int lastReported[7] = {-1, -1, -1, -1, -1, -1, -1};   // posisi x3, target x3, watchdog
+int lastReported[9] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};   // posisi x4, target x4, watchdog
 
 static int clampDeg(int i, int v) { return constrain(v, MIN_DEG[i], MAX_DEG[i]); }
+
+// Sudut servo lengan kanan: cermin lengan kiri karena dipasang berhadapan, ditambah trim.
+static int arm2Deg(int lenganDeg, int trim) { return constrain(180 - lenganDeg + trim, 0, 180); }
 
 static const char* wdName(WatchdogState s) {
   if (s == WD_ACTIVE) return "AKTIF";
@@ -85,24 +96,30 @@ static const char* wdName(WatchdogState s) {
 
 static void reportStatus(uint32_t now) {
   char buf[64];
-  snprintf(buf, sizeof(buf), "T %d %d %d | %d %d %d | %s",
-           currentDeg[0], currentDeg[1], currentDeg[2],
-           targetDeg[0], targetDeg[1], targetDeg[2], wdName(wdState));
+  int pos2 = arm2Deg(currentDeg[1], trimNow);
+  int tgt2 = arm2Deg(targetDeg[1], trimTarget);
+  snprintf(buf, sizeof(buf), "T %d %d %d %d | %d %d %d %d | %s",
+           currentDeg[0], currentDeg[1], currentDeg[2], pos2,
+           targetDeg[0], targetDeg[1], targetDeg[2], tgt2, wdName(wdState));
   Serial.println(buf);
   for (int i = 0; i < 3; i++) {
     lastReported[i] = currentDeg[i];
-    lastReported[i + 3] = targetDeg[i];
+    lastReported[i + 4] = targetDeg[i];
   }
-  lastReported[6] = (int)wdState;
+  lastReported[3] = pos2;
+  lastReported[7] = tgt2;
+  lastReported[8] = (int)wdState;
   lastReportMs = now;
 }
 
 // Kirim laporan kalau ada perubahan (paling cepat tiap 100 ms) atau sudah 1 detik sejak laporan terakhir.
 static void maybeReport(uint32_t now) {
   if (!telemetryOn) return;
-  bool changed = lastReported[6] != (int)wdState;
+  bool changed = lastReported[8] != (int)wdState
+              || lastReported[3] != arm2Deg(currentDeg[1], trimNow)
+              || lastReported[7] != arm2Deg(targetDeg[1], trimTarget);
   for (int i = 0; i < 3; i++) {
-    if (lastReported[i] != currentDeg[i] || lastReported[i + 3] != targetDeg[i]) changed = true;
+    if (lastReported[i] != currentDeg[i] || lastReported[i + 4] != targetDeg[i]) changed = true;
   }
   uint32_t elapsed = now - lastReportMs;
   if ((changed && elapsed >= TELEMETRY_MIN_MS) || elapsed >= TELEMETRY_HEARTBEAT_MS) reportStatus(now);
@@ -190,6 +207,13 @@ static void handleLine(char* line) {
     if (telemetryOn) lastReportMs = millis() - TELEMETRY_HEARTBEAT_MS;   // langsung lapor lagi
     Serial.println("OK"); return;
   }
+  if (single && cmd == 'K' && n == 2) {
+    int v;
+    if (!parseInt(tok[1], v)) { Serial.println("ERR angka tidak valid"); return; }
+    if (v < -TRIM_MAX || v > TRIM_MAX) { Serial.println("ERR K harus -15..15"); return; }
+    trimTarget = v;                                       // diterapkan bertahap di servoTick
+    Serial.println("OK"); return;
+  }
   Serial.println("ERR perintah tidak dikenal");
 }
 
@@ -230,6 +254,10 @@ static void servoTick(uint32_t now) {
     else currentDeg[i] += (d > 0) ? stepNow : -stepNow;
     servos[i].write(currentDeg[i]);
   }
+  // servo lengan kanan ditulis di tick yang sama, dari posisi lengan kiri yang baru
+  if (trimNow < trimTarget) trimNow++;
+  else if (trimNow > trimTarget) trimNow--;
+  servoArm2.write(arm2Deg(currentDeg[1], trimNow));
 }
 
 void setup() {
@@ -245,6 +273,11 @@ void setup() {
     servos[i].setPeriodHertz(50);
     servos[i].attach(PINS[i], SERVO_MIN_US[i], SERVO_MAX_US[i]);
     servos[i].write(currentDeg[i]);
+    if (i == 1) {                                         // lengan kanan tepat setelah lengan kiri
+      servoArm2.setPeriodHertz(50);
+      servoArm2.attach(PIN_LENGAN2, SERVO_MIN_US[1], SERVO_MAX_US[1]);
+      servoArm2.write(arm2Deg(currentDeg[1], trimNow));
+    }
   }
   lastACommandMs = millis();
   lastTickMs = millis();

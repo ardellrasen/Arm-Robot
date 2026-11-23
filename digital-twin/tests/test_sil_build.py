@@ -7,9 +7,9 @@ from app import sil
 
 needs_gxx = pytest.mark.skipif(sil.find_gxx() is None, reason="g++ tidak ditemukan (lihat README: pasang WinLibs)")
 
-# Hash ArmRobot.ino terakhir (spec 004: laporan status T/INFO, perintah T 0/1).
+# Hash ArmRobot.ino terakhir (spec 005: servo lengan kanan GPIO 26, perintah K, laporan T 4 sudut).
 # Kalau spec lain sengaja mengubah firmware, perbarui nilai ini di spec tersebut.
-FIRMWARE_SHA256 = "6e0b43eb21bd12f12d04730ff8142c8d935d8818aa3e89f155a068357fc4a00e"
+FIRMWARE_SHA256 = "e09571f236da2b02ad65cdcf43ede91e8665d2ab32fd3d59c5978c3deab6dcea"
 
 
 def test_firmware_not_modified(sketch_dir):

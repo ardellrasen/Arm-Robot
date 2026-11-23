@@ -1,4 +1,4 @@
-"""Tool kalibrasi servo interaktif -> menulis offset/sign/min/max dan sudut gripper ke config.yaml.
+"""Tool kalibrasi servo interaktif -> menulis offset/sign/min/max, sudut gripper, dan trim ke config.yaml.
 
   python tools/calibrate_servo.py --port COM5     # robot asli
   python tools/calibrate_servo.py --mock          # latihan di simulasi
@@ -13,6 +13,8 @@ Perintah:
                          lengan -> menambah sudut MENGANGKAT lengan = 1
   test             gerakkan sendi terpilih +20 derajat (pakai kalibrasi sekarang) lalu kembali
   open | close     (gripper) sudut sekarang = posisi buka / tutup
+  trim =N | +N | -N  trim servo lengan KANAN (GPIO 26), -15..15 (spec 005). Ubah sedikit-sedikit
+                   sampai dengung hilang dan arus saat diam paling kecil. Tanda +/- dicoba saja.
   show             tampilkan nilai kalibrasi
   save             tulis ke config.yaml (komentar di file tetap dipertahankan)
   quit             keluar (tanpa menyimpan)
@@ -28,13 +30,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.config import DEFAULT_CONFIG_PATH, load_config  # noqa: E402
+from app.config import DEFAULT_CONFIG_PATH, TRIM_MAX, load_config  # noqa: E402
 from app.link import make_link  # noqa: E402
 from app.servo_map import ServoAngles  # noqa: E402
 
 
 def update_config_text(text: str, cal: dict) -> str:
-    """Ganti baris servos.base / servos.lengan / servos.grip di teks YAML, pertahankan komentar."""
+    """Ganti baris servos.base / lengan / grip / lengan2 di teks YAML, pertahankan komentar."""
     def fmt_joint(d):
         return f"{{offset: {d['offset']:g}, sign: {d['sign']}, min: {d['min']:g}, max: {d['max']:g}}}"
 
@@ -43,6 +45,8 @@ def update_config_text(text: str, cal: dict) -> str:
         "lengan": fmt_joint(cal["lengan"]),
         "grip": f"{{open: {cal['grip']['open']:g}, close: {cal['grip']['close']:g}}}",
     }
+    if "lengan2" in cal:            # trim servo lengan kanan (spec 005)
+        repl["lengan2"] = f"{{trim: {int(cal['lengan2']['trim'])}}}"
     for key, val in repl.items():
         pattern = re.compile(rf"^(\s+{key}:\s*)\{{[^}}]*\}}", re.MULTILINE)
         text, n = pattern.subn(lambda m: m.group(1) + val, text, count=1)
@@ -60,6 +64,7 @@ class Calibrator:
             "base": {"offset": s.base.offset, "sign": s.base.sign, "min": s.base.min, "max": s.base.max},
             "lengan": {"offset": s.lengan.offset, "sign": s.lengan.sign, "min": s.lengan.min, "max": s.lengan.max},
             "grip": {"open": s.grip.open, "close": s.grip.close},
+            "lengan2": {"trim": s.lengan2.trim},
         }
         self.angles = {"base": int(s.base.offset), "lengan": int(s.lengan.offset), "grip": int(s.grip.open)}
         self.sel = "base"
@@ -87,17 +92,36 @@ class Calibrator:
         with self._lock:
             self.angles[self.sel] = max(0, min(180, int(v)))
 
+    def set_trim(self, arg: str) -> bool:
+        """`=N` / `+N` / `-N` -> kirim K ke firmware. False (tanpa kirim) kalau tidak valid."""
+        if not re.fullmatch(r"=-?\d+|[+\-]\d+", arg):
+            print("  format: trim =N | trim +N | trim -N   (mis. trim =-4, trim +1)")
+            return False
+        n = int(arg[1:])
+        cur = self.cal["lengan2"]["trim"]
+        new = n if arg[0] == "=" else cur + (n if arg[0] == "+" else -n)
+        if not -TRIM_MAX <= new <= TRIM_MAX:
+            print(f"  [GAGAL] trim harus -{TRIM_MAX}..{TRIM_MAX} (sekarang {cur}). "
+                  "Kalau kurang, pasang ulang horn kanan satu gigi.")
+            return False
+        self.cal["lengan2"]["trim"] = new
+        self.cfg.servos.lengan2.trim = new       # dipakai juga saat setup ulang (ESP32 reset)
+        self.link.set_arm_trim(new)
+        return True
+
     def show(self):
         c = self.cal
         print(f"  dipilih: {self.sel}   sudut servo sekarang: {self.angles}")
         print(f"  base  : {c['base']}")
         print(f"  lengan: {c['lengan']}")
         print(f"  grip  : {c['grip']}")
+        print(f"  trim lengan kanan: {c['lengan2']['trim']}")
         print(f"  status: {self.link.status_text}")
         st = self.link.last_status
         if st is not None:          # laporan firmware (spec 004), berlaku di semua mode
             b, l, g = st.pos
-            print(f"  posisi servo (laporan firmware): base={b} lengan={l} grip={g}  [{st.state}]")
+            kanan = "" if st.arm2_pos is None else f" kanan={st.arm2_pos}"
+            print(f"  posisi servo (laporan firmware): base={b} lengan={l} grip={g}{kanan}  [{st.state}]")
 
     def command(self, line: str) -> bool:
         parts = line.split()
@@ -123,6 +147,9 @@ class Calibrator:
             self.set_angle(back)
         elif cmd in ("open", "close") and self.sel == "grip":
             self.cal["grip"][cmd] = self.angles["grip"]
+        elif cmd == "trim":
+            if not self.set_trim(parts[1] if len(parts) == 2 else ""):
+                return True
         elif cmd == "show":
             pass
         elif cmd == "save":

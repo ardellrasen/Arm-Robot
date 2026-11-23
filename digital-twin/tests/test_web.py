@@ -133,3 +133,17 @@ def test_serial_sse_history_then_new_lines(hub):
     hub.push_serial([], "ESTOP")                          # status berubah tanpa baris baru tetap dikirim
     assert read_data(resp) == {"state": "ESTOP", "lines": []}
     resp.close()
+
+
+def test_telemetry_has_right_arm_servo():
+    """Spec 005: sudut servo lengan kanan dari laporan T 4 sudut ikut dikirim ke UI."""
+    cfg = Config()
+    link = FakeLink(cfg, echo_position=False)
+    ctrl = Controller(cfg, link)
+    nothing = HandFeatures(x=0.5, y=0.5, pinch=1.0, visible=False)
+    d = ctrl.step(nothing, now=0.0).to_dict(30.0, "SIMULASI", "tes")
+    assert d["actual"]["lengan2"] is None              # belum ada laporan / firmware lama
+    link.feed("T 90 60 20 125 | 90 60 20 125 | AKTIF")
+    d = ctrl.step(nothing, now=0.1).to_dict(30.0, "SIMULASI", "tes")
+    assert d["actual"]["lengan2"] == 125 and d["actual"]["lengan"] == 60
+    json.dumps(d)

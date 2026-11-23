@@ -1,6 +1,6 @@
 # CLAUDE.md — Robot Arm ITB Insight
 
-Lengan robot meja 3 servo yang mengikuti gestur tangan dari webcam, untuk pameran ITB Insight.
+Lengan robot meja 3 sendi (4 servo) yang mengikuti gestur tangan dari webcam, untuk pameran ITB Insight.
 Tangan kiri–kanan → base (yaw), naik–turun → lengan (pitch), cubit → gripper.
 
 - **Spec sistem saat ini (sumber kebenaran):** [specs/000-baseline/spec.md](specs/000-baseline/spec.md).
@@ -150,10 +150,15 @@ link.py: SilLink (mode sim/sil: firmware asli di laptop) | SerialLink (pyserial,
 6. **Server web memakai socket eksklusif** (`SO_EXCLUSIVEADDRUSE` di Windows), supaya instance kedua
    gagal dengan pesan jelas, bukan diam-diam ikut memakai port yang sama.
 7. **Protokol tambahan `T 0/1` + laporan `T`/`INFO`** (spec 004) dan **port otomatis** (`serial.port: auto`).
+8. **Sendi lengan digerakkan dua MG996R berhadapan** (spec 005): kiri GPIO 14, kanan GPIO 26 (dilihat dari
+   depan). Firmware menulis kanan = `180 − lengan + trim`; aplikasi tetap mengirim `A b l g`. Perintah
+   tambahan `K <trim>` (−15..15) dikirim dari `servos.lengan2.trim` saat terhubung. Laporan `T` jadi
+   4 sudut (`T b l g l2 | b l g l2 | status`); `app/telemetry.py` tetap membaca format lama.
 
 ## Aturan yang wajib dijaga
 
-- **Hanya 3 servo.** Jangan menambah sendi, IK multi-link, atau estimasi kedalaman.
+- **3 sendi, 4 servo.** Sendi lengan digerakkan dua servo yang dicerminkan di firmware (spec 005).
+  Jangan menambah sendi, IK multi-link, atau estimasi kedalaman.
 - **Parameter fisik hanya lewat `config/config.yaml`.** Setiap kunci baru harus ditambahkan juga
   ke dataclass dan `validate()` di `app/config.py`, karena kunci yang tidak dikenal akan ditolak.
 - **Clamp dua kali:** di Python (`servos.*.min/max`) **dan** di firmware (`MIN_DEG/MAX_DEG`).
@@ -177,13 +182,15 @@ link.py: SilLink (mode sim/sil: firmware asli di laptop) | SerialLink (pyserial,
 
 - Detail status dan celah yang diketahui: `specs/000-baseline/spec.md` §4 dan §7.
 - M1–M6 sudah diimplementasikan dan dites di simulasi. **Belum pernah dites di hardware asli.**
-- Hardware: base dan lengan MG996R, gripper SG90, daya 12 V 5 A → XL4016 5,5 V. Skematik di
+- Hardware: base MG996R, lengan 2× MG996R berhadapan (GPIO 14 + 26), gripper SG90, daya 12 V 5 A →
+  XL4016 5,5 V. PCB matrix: `esp32/pcb-matrix-layout.svg`. Skematik di
   `esp32/wiring.svg`, BOM di baseline §2. `L`/`H0` di config masih perkiraan (15 / 10 cm).
-- Logika JS UI selain `robot_dims.js` belum punya tes otomatis (utang tes; harus lewat spec sendiri).
+- Logika JS UI selain `robot_dims.js`, `mode_text.js`, `monitor_model.js`, dan `fw_text.js` belum punya tes otomatis (utang tes; harus lewat spec sendiri).
 - Firmware berhasil dikompilasi dengan Arduino CLI (flash 21%, RAM 6%), tetapi belum pernah
   diunggah ke ESP32 fisik. Perilakunya sudah dites lewat SIL (spec 003), termasuk waving 2 Hz.
 - Spec 004 (telemetry + jendela Serial monitor + port otomatis) selesai; `VirtualESP32` dihapus.
-  Spec berikutnya: 005 diagnostik (angka real-time di UI).
+  Spec 005 (lengan dua MG996R dicerminkan, GPIO 14 + 26) selesai di simulasi; firmware-nya belum
+  punya skenario SIL baru (keputusan pemilik proyek: dites di hardware). Berikutnya: 006 diagnostik.
 - M7 (record & playback) belum dikerjakan. Ini opsional, jadi kerjakan hanya kalau diminta.
   `recording.*` di config sudah disiapkan.
 - Belum diputuskan: ukuran final `L`/`H0` dan bentuk gripper, serta rentang sudut aman secara mekanik.

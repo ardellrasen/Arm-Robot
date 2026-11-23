@@ -94,6 +94,10 @@ class LinkBase:
     def set_grip_angles(self, open_deg: float, close_deg: float) -> None:
         self._send(f"G {int(round(open_deg))} {int(round(close_deg))}")
 
+    def set_arm_trim(self, trim: int) -> None:
+        """Trim servo lengan kanan (spec 005): firmware menulis 180 - lengan + trim."""
+        self._send(f"K {int(trim)}")
+
     def ping(self) -> None:
         self._send("P")
 
@@ -125,6 +129,7 @@ class LinkBase:
             self.set_speed(self.cfg.serial.speed_deg_per_tick)
             g = self.cfg.servos.grip
             self.set_grip_angles(g.open, g.close)
+            self.set_arm_trim(self.cfg.servos.lengan2.trim)
 
     def estimated_position(self) -> tuple[float, float, float] | None:
         """Sudut servo (base, lengan, grip derajat) dari laporan firmware terakhir, atau None."""

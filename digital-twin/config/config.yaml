@@ -44,6 +44,7 @@ servos:                         # servo_deg = offset + sign * joint_deg
   base:   {offset: 90, sign: 1, min: 20, max: 160}
   lengan: {offset: 90, sign: 1, min: 30, max: 160}
   grip:   {open: 20, close: 80}
+  lengan2: {trim: 0}            # servo lengan kanan GPIO 26 = 180 - lengan + trim (-15..15, spec 005)
 
 ui:
   backend: web                  # web = digital twin 3D di browser | opencv = jendela lama

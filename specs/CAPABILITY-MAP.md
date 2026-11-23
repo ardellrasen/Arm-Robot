@@ -13,10 +13,12 @@ Caranya adalah menjalankan kode ESP32 yang asli di laptop, lalu nanti dengan ESP
 | `firmware-sil` | `ArmRobot.ino` yang asli dikompilasi untuk PC (g++/MinGW-w64 + lapisan Arduino/ESP32Servo tiruan), lalu dijalankan digital twin sebagai "ESP32" lewat stdin/stdout. | repo-structure, servo-mg996r |
 | `servo-mg996r` | Base dan lengan diganti MG996R (gripper tetap SG90): pulsa servo, daya, geometri `L`/`H0`, dan model 3D disesuaikan. | repo-structure |
 | `firmware-telemetry` | Firmware melaporkan sudut servo yang sedang ditulis dan status watchdog lewat serial (perintah protokol baru). Dipakai di SIL dan nanti di ESP32 fisik. Termasuk **menghapus `VirtualESP32`**. | firmware-sil |
+| `dual-arm-servo` | Sendi lengan digerakkan dua MG996R yang dicerminkan di firmware (GPIO 14 + 26), trim dari config, laporan `T` 4 sudut, model 3D dua servo lengan. DOF tetap 3. | firmware-telemetry |
 | `twin-diagnostics` | Model 3D digerakkan oleh posisi yang dilaporkan firmware, ditambah panel diagnostik: target vs posisi, ERR, watchdog, kecepatan. | firmware-telemetry, firmware-sil |
 
 Urutan pengerjaan: `001 repo-structure` → `002 servo-mg996r` → `003 firmware-sil` →
-`004 firmware-telemetry` → `005 twin-diagnostics`
+`004 firmware-telemetry` → `005 dual-arm-servo` → `006 twin-diagnostics`
+(2026-11-23: `dual-arm-servo` disisipkan sebagai 005, diagnostik bergeser ke 006.)
 
 Setiap modul punya spec sendiri: `specs/001-repo-structure/`, `specs/002-servo-mg996r/`, dan
 seterusnya. ID modul tidak diganti nama di tengah jalan.

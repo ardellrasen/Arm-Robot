@@ -39,20 +39,36 @@ test("servo base MG996R muat di dalam tiang pedestal", () => {
   assert.ok(lay.columnHeight > SERVO.MG996R.height);
 });
 
-test("servo lengan MG996R muat di antara bracket dan pelat lengan", () => {
+// Spec 005: sendi lengan digerakkan dua MG996R berhadapan. Dilihat dari depan robot, servo kiri
+// (GPIO 14) ada di +z three (= -y robot) dan servo kanan (GPIO 26) di -z three.
+test("dua servo lengan simetris: kiri di +z, kanan di -z", () => {
+  const { boxes } = layout(L, H0, PITCH_MIN);
+  const a = boxes.armServoL, b = boxes.armServoR;
+  assert.ok(a.center.z > 0 && b.center.z < 0);
+  assert.equal(a.center.z, -b.center.z);
+  assert.equal(a.center.x, b.center.x);
+  assert.equal(a.center.y, b.center.y);
+  assert.deepEqual(a.size, b.size);
+  assert.equal(boxes.armServo, undefined, "servo tengah lama sudah diganti dua servo");
+});
+
+test("urutan di sumbu z: pelat lengan < servo lengan < bracket", () => {
   const lay = layout(L, H0, PITCH_MIN);
-  const [s0, s1] = span(lay.boxes.armServo, "z");
-  assert.ok(s1 <= lay.armPlateZ - lay.armPlateThickness / 2);
-  assert.ok(lay.armPlateZ + lay.armPlateThickness / 2 <= lay.bracketZ - lay.bracketThickness / 2);
-  assert.equal(s0, -s1);
+  const [s0, s1] = span(lay.boxes.armServoL, "z");
+  assert.ok(lay.armPlateZ + lay.armPlateThickness / 2 <= s0, "servo di luar pelat lengan");
+  assert.ok(s1 <= lay.bracketZ - lay.bracketThickness / 2, "servo di dalam bracket");
+  assert.equal(lay.boxes.armServoL.size.z, SERVO.MG996R.height, "poros servo searah sumbu bahu");
 });
 
 test("poros lengan berada di tinggi H0 dan di x = 0", () => {
   const lay = layout(L, H0, PITCH_MIN);
   assert.equal(lay.axleY, H0);
-  const [x0, x1] = span(lay.boxes.armServo, "x");
-  assert.ok(x0 < 0 && x1 > 0, "poros servo lengan harus berada di dalam bodi servo");
-  assert.equal(lay.boxes.armServo.center.y, H0);
+  for (const name of ["armServoL", "armServoR"]) {
+    const [x0, x1] = span(lay.boxes[name], "x");
+    assert.ok(x0 < 0 && x1 > 0, `poros ${name} harus berada di dalam bodi servo`);
+    assert.equal(lay.boxes[name].center.y, H0);
+  }
+  assert.ok(lay.axleLength >= 2 * lay.bracketZ, "poros menembus kedua bracket");
 });
 
 test("tidak ada bagian yang saling menembus pada L 15 / H0 10", () => {

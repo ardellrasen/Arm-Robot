@@ -262,15 +262,18 @@ export class DigitalTwin {
       br.position.set(0, lay.turretTop + lay.bracketHeight / 2, z);
       yawG.add(br);
     }
-    // servo lengan MG996R menyamping di antara bracket (poros output = sumbu bahu)
-    const sServo = rbox(S.length, S.width, S.height, 0.1, mat.servo);
-    sServo.position.set(lay.armServoCx, H0, 0);
-    yawG.add(sServo);
-    const sLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.0),
-      new THREE.MeshBasicMaterial({ map: labelTexture("MG996R", "#1d58b8", "#d8e6ff") }));
-    sLabel.position.set(lay.armServoCx - S.length / 2 - 0.01, H0, 0);
-    sLabel.rotation.y = -Math.PI / 2;
-    yawG.add(sLabel);
+    // dua servo lengan MG996R berhadapan di kiri-kanan sumbu bahu (spec 005):
+    // +z = kiri dilihat dari depan (GPIO 14), -z = kanan (GPIO 26)
+    const armLabel = new THREE.MeshBasicMaterial({ map: labelTexture("MG996R", "#1d58b8", "#d8e6ff") });
+    for (const z of [lay.armServoZ, -lay.armServoZ]) {
+      const sServo = rbox(S.length, S.width, S.height, 0.1, mat.servo);
+      sServo.position.set(lay.armServoCx, H0, z);
+      yawG.add(sServo);
+      const sLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.0), armLabel);
+      sLabel.position.set(lay.armServoCx - S.length / 2 - 0.01, H0, z);
+      sLabel.rotation.y = -Math.PI / 2;
+      yawG.add(sLabel);
+    }
     // poros bahu
     const axle = cyl(0.42, 0.42, lay.axleLength, mat.steel, 32);
     axle.rotation.x = Math.PI / 2;

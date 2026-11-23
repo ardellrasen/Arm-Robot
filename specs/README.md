@@ -36,8 +36,9 @@ dalam satu giliran.
 | [002](002-servo-mg996r/spec.md) | Servo base dan lengan MG996R | implemented |
 | [003](003-firmware-sil/spec.md) | Firmware ESP32 asli di laptop (SIL) | implemented |
 | [004](004-firmware-telemetry/spec.md) | Telemetry firmware + serial monitor | implemented (tanpa tes SIL telemetry) |
+| [005](005-dual-arm-servo/spec.md) | Sendi lengan digerakkan dua MG996R (cermin) | implemented (tanpa tes SIL firmware baru) |
 
 Peta modul (urutan pengerjaan): [CAPABILITY-MAP.md](CAPABILITY-MAP.md), status approved.
 
-Spec baru diberi nomor berikutnya: `specs/005-<nama-pendek>/`. Templatenya ada di
+Spec baru diberi nomor berikutnya: `specs/006-<nama-pendek>/`. Templatenya ada di
 [_template/](_template/).

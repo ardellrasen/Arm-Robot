@@ -17,11 +17,26 @@ def test_keepalive_and_change_only():
 def test_setup_sent_after_ready():
     link = FakeLink()
     link.update(0.0)
-    assert link.sent[:2] == ["S 3", "G 20 80"]
+    assert link.sent[:3] == ["S 3", "G 20 80", "K 0"]
     link.sent.clear()
     link.feed("READY")                             # ESP32 reboot -> setup dikirim ulang
     link.update(1.0)
-    assert link.sent == ["S 3", "G 20 80"]
+    assert link.sent == ["S 3", "G 20 80", "K 0"]
+
+
+def test_setup_sends_trim_after_grip():
+    from app.config import config_from_dict
+    link = FakeLink(config_from_dict({"servos": {"lengan2": {"trim": -4}}}))
+    link.update(0.0)
+    assert link.sent[:3] == ["S 3", "G 20 80", "K -4"]   # spec 005: trim servo lengan kanan
+
+
+def test_set_arm_trim_sends_k():
+    link = FakeLink()
+    link.update(0.0)
+    link.sent.clear()
+    link.set_arm_trim(7)
+    assert link.sent == ["K 7"]
 
 
 def test_position_comes_from_firmware_report():

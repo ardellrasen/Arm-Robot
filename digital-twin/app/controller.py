@@ -32,6 +32,7 @@ class Telemetry:
     link_status: str
     calib: bool
     log: list = field(default_factory=list)
+    actual_arm2: int | None = None   # servo lengan kanan dari laporan firmware (spec 005), None = tidak ada
 
     def to_dict(self, fps: float, mode_label: str, source_name: str) -> dict:
         h = self.hand
@@ -51,7 +52,7 @@ class Telemetry:
             },
             "target": {"base": self.target.base, "lengan": self.target.lengan, "grip": self.target.grip},
             "actual": {"base": round(self.actual_servo[0], 1), "lengan": round(self.actual_servo[1], 1),
-                       "grip": round(self.actual_servo[2], 1)},
+                       "grip": round(self.actual_servo[2], 1), "lengan2": self.actual_arm2},
             "jt": {"yaw": round(tj.yaw, 2), "pitch": round(tj.pitch, 2), "grip": tj.grip},
             "ja": {"yaw": round(self.actual_joint[0], 2), "pitch": round(self.actual_joint[1], 2),
                    "grip": round(self.actual_joint[2], 3)},
@@ -134,4 +135,5 @@ class Controller:
             tip=kinematics.forward(yaw, pitch, cfg.geometry.L, cfg.geometry.H0),
             link_ok=link.connected, link_status=link.status_text,
             calib=self.calib, log=list(link.log),
+            actual_arm2=link.last_status.arm2_pos if link.last_status else None,
         )

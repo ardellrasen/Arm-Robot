@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 720" width="1000" height="720" font-family="IBM Plex Sans, Segoe UI, Arial, sans-serif" font-size="13">
-  <title>Wiring robot arm: ESP32 + 2× MG996R + SG90, PSU 12 V → XL4016 5,5 V</title>
+  <title>Wiring robot arm: ESP32 + 3× MG996R (base, lengan kiri + kanan) + SG90, PSU 12 V → XL4016 5,5 V</title>
   <rect x="0" y="0" width="1000" height="720" fill="#ffffff"/>
 
   <!-- ================= Jalur 12 V ================= -->
@@ -42,72 +42,84 @@
   <line x1="200" y1="240" x2="960" y2="240" stroke="#1f2225" stroke-width="4"/>
   <text x="250" y="256" font-size="12" font-weight="600">GND bersama</text>
 
-  <!-- 1000 µF di output buck -->
-  <line x1="570" y1="200" x2="570" y2="214" stroke="#2c3035" stroke-width="2"/>
-  <line x1="558" y1="215" x2="582" y2="215" stroke="#2c3035" stroke-width="2.5"/>
-  <path d="M558 224 Q570 219 582 224" fill="none" stroke="#2c3035" stroke-width="2.5"/>
-  <line x1="570" y1="223" x2="570" y2="240" stroke="#2c3035" stroke-width="2"/>
-  <text x="552" y="212" font-size="10" text-anchor="end">+</text>
-  <text x="588" y="226" font-size="11">1000 µF ≥16 V</text>
+  <!-- kapasitor 1000 µF di output buck tidak dipakai (sudah diuji aman tanpanya) -->
 
   <!-- ================= Servo ================= -->
-  <!-- template per servo: kotak x..x+110, + di x+25, GND di x+55, sinyal di x+85 -->
+  <!-- template per servo: kotak x..x+96, + di x+22, GND di x+48, sinyal di x+74 -->
+  <!-- Lengan kiri (GPIO 14) dan kanan (GPIO 26) memegang poros lengan yang sama, berhadapan (spec 005) -->
   <g id="servo-base">
-    <line x1="625" y1="200" x2="625" y2="400" stroke="#e2702a" stroke-width="2.5"/>
-    <line x1="655" y1="240" x2="655" y2="400" stroke="#1f2225" stroke-width="2.5"/>
-    <line x1="625" y1="345" x2="636" y2="345" stroke="#2c3035" stroke-width="1.5"/>
-    <line x1="637" y1="335" x2="637" y2="355" stroke="#2c3035" stroke-width="2.5"/>
-    <path d="M644 335 Q640 345 644 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
-    <line x1="643" y1="345" x2="655" y2="345" stroke="#2c3035" stroke-width="1.5"/>
-    <text x="640" y="328" font-size="10" text-anchor="middle">470 µF</text>
-    <rect x="600" y="400" width="110" height="80" rx="6" fill="#eaf1fb" stroke="#1d58b8" stroke-width="1.5"/>
-    <text x="655" y="428" text-anchor="middle" font-weight="600">Base</text>
-    <text x="655" y="446" text-anchor="middle">MG996R</text>
-    <text x="625" y="472" text-anchor="middle" font-size="10" fill="#b4531a">merah</text>
-    <text x="655" y="472" text-anchor="middle" font-size="10">coklat</text>
-    <text x="687" y="472" text-anchor="middle" font-size="10" fill="#b4531a">oranye</text>
+    <line x1="600" y1="200" x2="600" y2="400" stroke="#e2702a" stroke-width="2.5"/>
+    <line x1="626" y1="240" x2="626" y2="400" stroke="#1f2225" stroke-width="2.5"/>
+    <line x1="600" y1="345" x2="611" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <line x1="612" y1="335" x2="612" y2="355" stroke="#2c3035" stroke-width="2.5"/>
+    <path d="M619 335 Q615 345 619 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
+    <line x1="618" y1="345" x2="626" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <text x="615" y="328" font-size="10" text-anchor="middle">470 µF</text>
+    <rect x="578" y="400" width="96" height="80" rx="6" fill="#eaf1fb" stroke="#1d58b8" stroke-width="1.5"/>
+    <text x="626" y="428" text-anchor="middle" font-weight="600">Base</text>
+    <text x="626" y="446" text-anchor="middle">MG996R</text>
+    <text x="600" y="472" text-anchor="middle" font-size="10">+</text>
+    <text x="626" y="472" text-anchor="middle" font-size="10">G</text>
+    <text x="652" y="472" text-anchor="middle" font-size="10">S</text>
   </g>
-  <g id="servo-lengan">
-    <line x1="755" y1="200" x2="755" y2="400" stroke="#e2702a" stroke-width="2.5"/>
-    <line x1="785" y1="240" x2="785" y2="400" stroke="#1f2225" stroke-width="2.5"/>
-    <line x1="755" y1="345" x2="766" y2="345" stroke="#2c3035" stroke-width="1.5"/>
-    <line x1="767" y1="335" x2="767" y2="355" stroke="#2c3035" stroke-width="2.5"/>
-    <path d="M774 335 Q770 345 774 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
-    <line x1="773" y1="345" x2="785" y2="345" stroke="#2c3035" stroke-width="1.5"/>
-    <text x="770" y="328" font-size="10" text-anchor="middle">470 µF</text>
-    <rect x="730" y="400" width="110" height="80" rx="6" fill="#eaf1fb" stroke="#1d58b8" stroke-width="1.5"/>
-    <text x="785" y="428" text-anchor="middle" font-weight="600">Lengan</text>
-    <text x="785" y="446" text-anchor="middle">MG996R</text>
-    <text x="755" y="472" text-anchor="middle" font-size="10" fill="#b4531a">merah</text>
-    <text x="785" y="472" text-anchor="middle" font-size="10">coklat</text>
-    <text x="817" y="472" text-anchor="middle" font-size="10" fill="#b4531a">oranye</text>
+  <g id="servo-lengan-kiri">
+    <line x1="701" y1="200" x2="701" y2="400" stroke="#e2702a" stroke-width="2.5"/>
+    <line x1="727" y1="240" x2="727" y2="400" stroke="#1f2225" stroke-width="2.5"/>
+    <line x1="701" y1="345" x2="712" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <line x1="713" y1="335" x2="713" y2="355" stroke="#2c3035" stroke-width="2.5"/>
+    <path d="M720 335 Q716 345 720 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
+    <line x1="719" y1="345" x2="727" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <text x="716" y="328" font-size="10" text-anchor="middle">470 µF</text>
+    <rect x="679" y="400" width="96" height="80" rx="6" fill="#eaf1fb" stroke="#1d58b8" stroke-width="1.5"/>
+    <text x="727" y="428" text-anchor="middle" font-weight="600">Lengan kiri</text>
+    <text x="727" y="446" text-anchor="middle">MG996R</text>
+    <text x="701" y="472" text-anchor="middle" font-size="10">+</text>
+    <text x="727" y="472" text-anchor="middle" font-size="10">G</text>
+    <text x="753" y="472" text-anchor="middle" font-size="10">S</text>
+  </g>
+  <g id="servo-lengan-kanan">
+    <line x1="802" y1="200" x2="802" y2="400" stroke="#e2702a" stroke-width="2.5"/>
+    <line x1="828" y1="240" x2="828" y2="400" stroke="#1f2225" stroke-width="2.5"/>
+    <line x1="802" y1="345" x2="813" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <line x1="814" y1="335" x2="814" y2="355" stroke="#2c3035" stroke-width="2.5"/>
+    <path d="M821 335 Q817 345 821 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
+    <line x1="820" y1="345" x2="828" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <text x="817" y="328" font-size="10" text-anchor="middle">470 µF</text>
+    <rect x="780" y="400" width="96" height="80" rx="6" fill="#eaf1fb" stroke="#1d58b8" stroke-width="1.5"/>
+    <text x="828" y="428" text-anchor="middle" font-weight="600">Lengan kanan</text>
+    <text x="828" y="446" text-anchor="middle">MG996R</text>
+    <text x="802" y="472" text-anchor="middle" font-size="10">+</text>
+    <text x="828" y="472" text-anchor="middle" font-size="10">G</text>
+    <text x="854" y="472" text-anchor="middle" font-size="10">S</text>
   </g>
   <g id="servo-gripper">
-    <line x1="885" y1="200" x2="885" y2="400" stroke="#e2702a" stroke-width="2.5"/>
-    <line x1="915" y1="240" x2="915" y2="400" stroke="#1f2225" stroke-width="2.5"/>
-    <line x1="885" y1="345" x2="896" y2="345" stroke="#2c3035" stroke-width="1.5"/>
-    <line x1="897" y1="335" x2="897" y2="355" stroke="#2c3035" stroke-width="2.5"/>
-    <path d="M904 335 Q900 345 904 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
-    <line x1="903" y1="345" x2="915" y2="345" stroke="#2c3035" stroke-width="1.5"/>
-    <text x="900" y="328" font-size="10" text-anchor="middle">470 µF</text>
-    <rect x="860" y="400" width="110" height="80" rx="6" fill="#eef4ff" stroke="#2a72e0" stroke-width="1.5"/>
-    <text x="915" y="428" text-anchor="middle" font-weight="600">Gripper</text>
-    <text x="915" y="446" text-anchor="middle">SG90</text>
-    <text x="885" y="472" text-anchor="middle" font-size="10" fill="#b4531a">merah</text>
-    <text x="915" y="472" text-anchor="middle" font-size="10">coklat</text>
-    <text x="947" y="472" text-anchor="middle" font-size="10" fill="#b4531a">oranye</text>
+    <line x1="903" y1="200" x2="903" y2="400" stroke="#e2702a" stroke-width="2.5"/>
+    <line x1="929" y1="240" x2="929" y2="400" stroke="#1f2225" stroke-width="2.5"/>
+    <line x1="903" y1="345" x2="914" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <line x1="915" y1="335" x2="915" y2="355" stroke="#2c3035" stroke-width="2.5"/>
+    <path d="M922 335 Q918 345 922 355" fill="none" stroke="#2c3035" stroke-width="2.5"/>
+    <line x1="921" y1="345" x2="929" y2="345" stroke="#2c3035" stroke-width="1.5"/>
+    <text x="918" y="328" font-size="10" text-anchor="middle">470 µF</text>
+    <rect x="881" y="400" width="96" height="80" rx="6" fill="#eef4ff" stroke="#2a72e0" stroke-width="1.5"/>
+    <text x="929" y="428" text-anchor="middle" font-weight="600">Gripper</text>
+    <text x="929" y="446" text-anchor="middle">SG90</text>
+    <text x="903" y="472" text-anchor="middle" font-size="10">+</text>
+    <text x="929" y="472" text-anchor="middle" font-size="10">G</text>
+    <text x="955" y="472" text-anchor="middle" font-size="10">S</text>
   </g>
+  <text x="578" y="498" font-size="10" fill="#5b636b">Kabel servo: merah = +, coklat = G (GND), oranye = S (sinyal)</text>
 
   <!-- ================= Breadboard: ESP32 + resistor sinyal ================= -->
-  <rect x="20" y="300" width="540" height="330" rx="8" fill="#fafafa" stroke="#a3abb3" stroke-dasharray="6 4"/>
+  <rect x="20" y="300" width="540" height="337" rx="8" fill="#fafafa" stroke="#a3abb3" stroke-dasharray="6 4"/>
   <text x="270" y="322" font-size="12" fill="#5b636b" font-weight="600">Breadboard (sinyal saja)</text>
 
-  <rect x="60" y="360" width="190" height="250" rx="6" fill="#f2f3f5" stroke="#2c3035" stroke-width="1.5"/>
+  <rect x="60" y="360" width="190" height="264" rx="6" fill="#f2f3f5" stroke="#2c3035" stroke-width="1.5"/>
   <text x="155" y="390" text-anchor="middle" font-weight="600">ESP32 DevKit V1</text>
   <text x="155" y="408" text-anchor="middle" font-size="11" fill="#5b636b">WROOM-32</text>
   <text x="242" y="524" text-anchor="end" font-size="12">GPIO 13</text>
   <text x="242" y="554" text-anchor="end" font-size="12">GPIO 14</text>
-  <text x="242" y="584" text-anchor="end" font-size="12">GPIO 27</text>
+  <text x="242" y="584" text-anchor="end" font-size="12">GPIO 26</text>
+  <text x="242" y="614" text-anchor="end" font-size="12">GPIO 27</text>
   <text x="200" y="378" text-anchor="middle" font-size="11">GND</text>
   <text x="95" y="378" text-anchor="middle" font-size="11">USB</text>
 
@@ -118,21 +130,25 @@
   <!-- sinyal: resistor 330 Ω lalu ke servo -->
   <g stroke="#7a3fb0" stroke-width="2.5" fill="none">
     <line x1="250" y1="520" x2="300" y2="520"/>
-    <polyline points="360,520 687,520 687,480"/>
+    <polyline points="360,520 652,520 652,480"/>
     <line x1="250" y1="550" x2="300" y2="550"/>
-    <polyline points="360,550 817,550 817,480"/>
+    <polyline points="360,550 753,550 753,480"/>
     <line x1="250" y1="580" x2="300" y2="580"/>
-    <polyline points="360,580 947,580 947,480"/>
+    <polyline points="360,580 854,580 854,480"/>
+    <line x1="250" y1="610" x2="300" y2="610"/>
+    <polyline points="360,610 955,610 955,480"/>
   </g>
   <g fill="#ffffff" stroke="#2c3035" stroke-width="1.5">
     <rect x="300" y="512" width="60" height="16" rx="3"/>
     <rect x="300" y="542" width="60" height="16" rx="3"/>
     <rect x="300" y="572" width="60" height="16" rx="3"/>
+    <rect x="300" y="602" width="60" height="16" rx="3"/>
   </g>
   <g font-size="10" text-anchor="middle">
     <text x="330" y="524">330 Ω</text>
     <text x="330" y="554">330 Ω</text>
     <text x="330" y="584">330 Ω</text>
+    <text x="330" y="614">330 Ω</text>
   </g>
   <text x="330" y="505" text-anchor="middle" font-size="10" fill="#5b636b">¼ W</text>
   <text x="400" y="514" font-size="10" fill="#7a3fb0">sinyal 3,3 V</text>

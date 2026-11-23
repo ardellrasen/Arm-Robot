@@ -5,6 +5,7 @@
 import { DigitalTwin } from "./twin.js";
 import { CameraOverlay, JointRow, GripRow, HistoryChart, EventLog, fmt } from "./hud.js";
 import { modeText } from "./mode_text.js";
+import { fwStateText } from "./fw_text.js";
 
 const $ = (id) => document.getElementById(id);
 const body = document.body;
@@ -138,7 +139,7 @@ async function boot() {
     $("tagBase").querySelector("span").textContent = `${fmt(t.ja.yaw)}°`;
     $("tagArm").querySelector("span").textContent = `${fmt(t.ja.pitch)}°`;
     $("tagGrip").querySelector("span").textContent = t.ja.grip > 0.5 ? "tertutup" : "terbuka";
-    $("fwState").textContent = `servo ${Math.round(t.actual.base)}, ${Math.round(t.actual.lengan)}, ${Math.round(t.actual.grip)}`;
+    $("fwState").textContent = fwStateText(t.actual);
     chart.push(t);
     last = t;
   };
