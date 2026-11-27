@@ -557,6 +557,12 @@
 <circle cx="261.9" cy="315.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
 <text x="241.4" y="319.1" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">−</text>
 <text x="261.9" y="319.1" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">+</text>
+<circle cx="251.9" cy="395.6" r="31.5" fill="#1b2a4a" fill-opacity="0.85" stroke="#0b1324"/>
+<text x="251.9" y="376.1" text-anchor="middle" font-size="9" fill="#fff">470 µF</text>
+<circle cx="241.9" cy="395.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
+<circle cx="261.9" cy="395.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
+<text x="241.4" y="399.1" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">−</text>
+<text x="261.9" y="399.1" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">+</text>
 <circle cx="251.9" cy="595.6" r="31.5" fill="#1b2a4a" fill-opacity="0.85" stroke="#0b1324"/>
 <text x="251.9" y="576.1" text-anchor="middle" font-size="9" fill="#fff">470 µF</text>
 <circle cx="241.9" cy="595.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
@@ -1125,9 +1131,11 @@
 <circle cx="1085.6" cy="155.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
 <circle cx="1125.6" cy="235.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
 <circle cx="1125.6" cy="315.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
+<circle cx="1125.6" cy="395.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
 <circle cx="1125.6" cy="595.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
 <circle cx="1105.6" cy="235.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
 <circle cx="1105.6" cy="315.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
+<circle cx="1105.6" cy="395.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
 <circle cx="1105.6" cy="595.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
 <circle cx="1125.6" cy="435.6" r="4.5" fill="#1f2225" stroke="#222" stroke-width="1"/>
 <circle cx="1105.6" cy="435.6" r="4.5" fill="#e2702a" stroke="#222" stroke-width="1"/>
@@ -1164,7 +1172,7 @@
 <line x1="215" y1="773.1811023622047" x2="255" y2="773.1811023622047" stroke="#3987e5" stroke-width="4" stroke-linecap="round" stroke-dasharray="7 4"/>
 <text x="267" y="777.1811023622047" font-size="12.5">Kabel BERISOLASI: GND bus (kolom 1, baris 19) → pin GND ESP32 (kolom 8, baris 19)</text>
 <text x="215" y="809.1811023622047" font-size="12" fill="#2c3035">Header servo (kolom 1–3): G = GND (kabel coklat), + = 5,5 V (merah), S = sinyal (oranye). Colokkan servo sesuai urutan ini.</text>
-<text x="215" y="829.1811023622047" font-size="12" fill="#2c3035">Resistor 330 Ω dipasang berdiri di kolom 5–6. Kapasitor 470 µF (3×, baris 5, 9, 23): kaki − ke kolom 1 (GND), + ke kolom 2.</text>
+<text x="215" y="829.1811023622047" font-size="12" fill="#2c3035">Resistor 330 Ω dipasang berdiri di kolom 5–6. Kapasitor 470 µF (4×, baris 5, 9, 13, 23): kaki − ke kolom 1 (GND), + ke kolom 2.</text>
 <text x="215" y="849.1811023622047" font-size="12" fill="#2c3035">Baris 15 (GPIO 26) = servo lengan kanan (spec 005), cerminan lengan kiri (baris 17, GPIO 14). Kiri/kanan dilihat dari depan robot.</text>
 <text x="215" y="869.1811023622047" font-size="12" fill="#2c3035">Pin 5V ESP32 (kolom 8, baris 24, tanda ×) JANGAN disambung ke apa pun. ESP32 hanya diberi daya dari USB.</text>
 <text x="215" y="889.1811023622047" font-size="12" fill="#2c3035">Kolom 8 dan 18 = header female 1×19 untuk ESP32 (jarak baris pin 25,4 mm = 10 lubang, sudah diukur).</text>

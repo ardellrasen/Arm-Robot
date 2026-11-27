@@ -73,7 +73,7 @@ Skematik: [esp32/wiring.svg](../../esp32/wiring.svg). Mengikuti rangkaian anti-j
 | 7 | Saklar daya | ≥ 5 A, di jalur +12 V sebelum XL4016 | 1 | Mematikan servo tanpa mencabut adaptor |
 | 8 | Buck converter | XL4016, 8 A, dengan heatsink | 1 | Output 5,5 V. Bukan XL6009 (boost) |
 | 9 | ~~Kapasitor elektrolit 1000 µF~~ | — | 0 | Tidak dipakai (sudah diuji aman tanpanya) |
-| 10 | Kapasitor elektrolit | 470 µF, ≥ 16 V | 3 | Di dekat konektor servo (PCB: baris 5, 9, 23) |
+| 10 | Kapasitor elektrolit | 470 µF, ≥ 16 V | 4 | Di dekat konektor servo (PCB: baris 5, 9, 13, 23) |
 | 11 | Resistor | 330 Ω, ¼ W | 4 | Seri di tiap kabel sinyal (GPIO 13, 14, 26, 27) |
 | 12 | Terminal blok sekrup | 2 pin, 5 mm (atau konektor tuas) | 3–4 | Rel daya servo +5,5 V dan GND |
 | 13 | Header pin male | 3 pin, 2,54 mm | 4 | Colokan servo |
